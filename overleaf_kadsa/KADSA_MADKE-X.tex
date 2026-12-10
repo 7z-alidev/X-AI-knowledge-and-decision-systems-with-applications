@@ -1,0 +1,786 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage[margin=2cm]{geometry}
+\usepackage[authoryear,round]{natbib}
+\usepackage{url,hyperref,microtype,subcaption,graphicx}
+\usepackage{array,booktabs,multirow,longtable,tabularx,float}
+\usepackage{amsmath,amssymb}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+\setlength{\parindent}{1.2em}\setlength{\tabcolsep}{4pt}
+\renewcommand{\abstractname}{Abstract}
+
+\begin{document}
+
+\title{Governed evidence-to-answer pipelines for retrieval-augmented multi-agent debate: evidence ordering, failure-aware interfaces and traceable answers}
+\author{Syed Muhammad Waqas$^{1}$, Muhammad Ali$^{1}$, Muhammad Talha$^{1}$,\\ Muhammad Mansoor Alam$^{2}$ and Mazliham Mohd Su'ud$^{3,*}$\\[0.6em]
+\footnotesize $^{1}$Faculty of Engineering Science and Technology, IQRA University, Karachi, Pakistan\\
+\footnotesize $^{2}$Faculty of Computing, Riphah International University, Islamabad, Pakistan\\
+\footnotesize $^{3}$Faculty of Computing and Informatics, Multimedia University, Cyberjaya, Malaysia\\[0.4em]
+\footnotesize $^{*}$Corresponding author: Mazliham Mohd Su'ud, \href{mailto:mazliham@mmu.edu.my}{mazliham@mmu.edu.my}}
+\date{}
+\maketitle
+
+\begin{abstract}
+Retrieval-augmented multi-agent debate is a promising approach to knowledge-intensive question answering, but its reliability depends on the path from retrieved evidence to the final answer, which published pipelines rarely specify or record. This study introduces MADKE-X, a governed evidence-to-answer framework for debate with retrieved evidence. It has four components: a failure-aware interface layer that separates failed calls from valid replies and reads agent selections and judge verdicts in several reply formats; an evidence governor that orders the evidence pool by reciprocal rank fusion of the retrieval rank and a question-only BM25 rank; a decision trace with passage citations and a lexical support check; and a verification step limited to one additional call. The debate agents, prompts, and round budget are taken unchanged from an existing protocol (MADKE), so that the effect of the governed path can be isolated; an inspection of that protocol's public implementation, which found thirteen implementation deviations or evaluation weaknesses, motivates the design. The evaluation uses the five benchmark files of the baseline, comprising 2,500 questions, and involves no language model: evidence properties are measured directly on the data, and pipeline behaviour is tested with deterministic scripted agents. On three of the four extractive question-answering datasets, the baseline fixed source order places an answer-bearing passage among the first three positions less often than a random order would. The governor increases this share from 52.0\% to 76.0\% on TriviaQA, 60.4\% to 66.4\% on Natural Questions, 21.7\% to 41.5\% on HotpotQA, and 11.8\% to 26.3\% on 2WikiMultihopQA; all four paired differences remain significant after Holm correction, with Holm-adjusted $p$-values no greater than 0.008. The specified 5+5 evidence pool reduces evidence-listing tokens by 44.5\% relative to the baseline default, at a cost of 0.8 to 3.4 percentage points of answer-bearing coverage. Under scripted agents, MADKE-X passes all 20,015 recorded pipeline checks, whereas the baseline misreads several of the tested reply formats and scores questions whose model calls failed. These results establish improved evidence ordering and controlled pipeline behaviour; they do not establish an end-to-end accuracy gain with real language models.
+
+\medskip
+\noindent\textbf{Keywords:} multi-agent debate, large language models, retrieval-augmented generation, reciprocal rank fusion, evidence attribution, knowledge-intensive question answering, reproducibility, implementation audit
+\end{abstract}
+
+\noindent\textbf{Article type:} Original Research \quad
+\textbf{Word count:} approximately 11,700 (main text including in-text citations; excluding abstract, section titles, captions, tables, statements and references) \quad
+\textbf{Figures:} 5 \quad \textbf{Tables:} 10\\
+\textbf{Language style:} this article is written in British English.
+
+\section{Introduction}\label{sec:1}
+
+Large language models (LLMs) answer factual questions fluently, but fluency is a poor guide to correctness \citep{brown2020gpt3,ji2023hallucination}. A model may repeat an outdated fact, confuse two entities with similar names, or state something plausible that no source supports, and the reader cannot tell which part of the answer rests on evidence. Part of this behaviour follows from how a model is prompted and part is intrinsic to the model \citep{anhhoang2025hallucination}, which is one reason why grounding in external knowledge is widely studied \citep{cai2025kgllm}. Two families of methods attack the weakness from different sides. Retrieval-augmented generation places passages retrieved from an external corpus in front of the model, so that the answer can be grounded in text outside the model \citep{lewis2020rag,guu2020realm,izacard2021fid}. Multi-agent debate gives the same question to several instances of a model and lets them read and criticise each other's answers over a few rounds, on the premise that one instance catches the errors of another \citep{du2024debate,liang2024divergent,chan2024chateval}.
+
+Debate over retrieved evidence joins the two ideas, and MADKE \citep{wang2025madke} is a representative protocol. Each question comes with a shared pool of Wikipedia and Google passages. In every round, each debating agent selects at most three passages from the pool, answers with them in view and reads the answers of the other agents. A judge agent decides after the round whether the agents agree, and a summariser agent writes the final answer once they agree or the round budget is used up. The protocol is reported to outperform single-agent prompting, chain-of-thought prompting \citep{wei2022cot}, self-consistency \citep{wang2023sc}, retrieval-augmented generation and plain debate on five question-answering benchmarks. This study uses it as the debate substrate and calls it the baseline in the rest of the paper. Such a protocol leaves open the path that carries evidence to an agent and an answer back to a reader.
+
+That path is rarely specified and rarely recorded, and the public implementation of the baseline \citep{madke2025code} shows what can go wrong when it is not. Reading its code line by line and running its logic again under controlled replies revealed thirteen deviations from the published method or weaknesses of its evaluation (Table~\ref{tab:2}). A selection written as one list, such as [2, 0, 7], delivers no passage at all, and nothing in the output says so. The judge counts as agreeing only if it writes the exact string [Yes]. A failed model call hands back its error message as if it were a reply, and the message is scored as an answer. The default pool is larger than the paper specifies, may contain the same passage more than once, and is always listed with Wikipedia before Google results. The output keeps raw prompts and replies, but no structured record of which passages reached each agent or which passages support the final answer. The findings show which parts of an evidence-to-answer path need explicit governance.
+
+Evidence order may be left to the retriever, delivered passages may not be recorded, and failed calls may not be distinguished from valid replies. This study therefore introduces MADKE-X, a governed evidence-to-answer framework that places this path under explicit control. The agents, the debate prompts, and the round budget are those of the baseline. Keeping the debate protocol fixed allows the governed path to be evaluated without simultaneously changing the debate design. The framework has four components. A failure-aware interface layer makes every model call report success or failure, binds the summariser prompt by keyword, reads an agent selection from the end of its reply in common bracket formats, reads the judge's final verdict after normalising case and punctuation, and computes debate statistics from stored verdicts. An evidence governor builds the specified pool of five Wikipedia and five Google passages, removes duplicates, and orders the remaining passages using reciprocal rank fusion \citep{cormack2009rrf} of the retrieval rank and a BM25 rank \citep{robertson2009bm25} computed from the question alone. A decision trace records the pool, the passages delivered in every round, the verdicts, and the passages cited by the summariser with \{E\#\} markers, together with a lexical check of whether the answer occurs in a cited passage. A bounded verification step calls the summariser once more when that check does not pass and adopts the second answer only if it passes.
+
+The evaluation measures the evidence and the pipeline directly. The five benchmark files shipped with the baseline are used unaltered and verified by SHA-256 digests before every run. Evidence ordering, prompt size, and the cost of the added steps are measured directly on the 2,500 questions. Whether a pipeline follows its specification is tested with deterministic scripted agents, which drive the baseline and MADKE-X through replies of known content. Under these controlled conditions, differences in behaviour can be attributed to implementation choices rather than to changes in the debate design. The study compares the baseline ordering with source interleaving, BM25-only ranking, reciprocal rank fusion (RRF), and the exact expectation under a random order. A sensitivity analysis examines the fusion constant and the relative weight assigned to the lexical rank. Fault-injection and verification stress tests exercise the pipeline under controlled failure and citation conditions. The reported outputs therefore describe evidence and implementation behaviour and say nothing about the quality of model-generated answers.
+
+The contributions are the following. (1) \emph{A governed debate framework.} MADKE-X specifies the evidence-to-answer pipeline through explicit equations and provides a complexity bound on model calls per question (Sections~\ref{sec:3.2} and~\ref{sec:3.3}). (2) \emph{An evidence governor that needs no training.} The governor fuses the rank of the retriever with a BM25 rank computed from the question alone. It lists answer-bearing passages earlier on all four question-answering datasets, by 6.0 to 24.0 percentage points at the first three positions, and shortens the evidence listing by 44.5\% (Sections~\ref{sec:4.5} and~\ref{sec:4.6}). (3) \emph{Auditable answers.} A decision trace with passage citations links every answer to the evidence that was delivered and cited, and a verification step bounded to one extra call raises the number of supported answers without changing a supported one (Sections~\ref{sec:3.2.3} and~\ref{sec:3.2.4}). (4) \emph{An evaluation protocol that does not depend on a model.} Deterministic scripted agents drive two systems through replies of known content, so that every difference in behaviour is caused by the code. Paired tests, bootstrap intervals and multiplicity correction make a claimed difference testable (Section~\ref{sec:3.4}). (5) \emph{A documented motivation.} The inspection of the baseline implementation records thirteen deviations from the published method or weaknesses of its evaluation, each tied to a statement of the code and, where the code can be run under controlled replies, reproduced by a test (Section~\ref{sec:3.1.4}).
+
+\section{Related work}\label{sec:2}
+
+Five lines of research meet in MADKE-X: debate among language-model agents, retrieval-augmented generation, the ordering of retrieved evidence, the attribution of answers to sources, and evaluation practice. They are reviewed in turn, and the last subsection states where MADKE-X stands among them.
+
+\subsection{Multi-agent debate and collaboration}\label{sec:2.1}
+
+\citet{du2024debate} showed that several instances of a language model that propose answers, read the answers of the others and revise their own over a few rounds reach higher factual accuracy and better arithmetic reasoning than one instance alone. \citet{liang2024divergent} traced a weakness of self-reflection to what they call degeneration of thought: once a model has committed to an answer, reflecting on it rarely changes its mind. Their remedy is a debate between an affirmative and a negative side, with a judge who ends it. ChatEval \citep{chan2024chateval} used agents with different personas to evaluate generated text and came closer to human judgements than single-agent evaluators did. A more sober picture comes from \citet{smit2024mad}, who compared debate protocols under matched budgets. In their experiments the benefit of debate depends strongly on the number of agents, the number of rounds and the level of agreement that is enforced, and a tuned single model with self-consistency \citep{wang2023sc} is often as good. Multi-agent pipelines also raise questions of cost and repeatability. \citet{zhou2026orch} replace free-form interaction by deterministic routing among a pool of models in order to obtain stable and reproducible results, and \citet{dusterbeck2026nodesampling} combine retrieval with specialised agents, one of which checks each output against the retrieved source documents, while minimising the number of agent calls.
+
+Refinement methods for a single agent rest on the same idea of a second look. Self-Refine \citep{madaan2023selfrefine} has one model criticise and rewrite its own output, Reflexion \citep{shinn2023reflexion} keeps verbal feedback from earlier attempts in memory, and ReAct \citep{yao2023react} alternates reasoning steps with actions such as search queries. All of these methods pass text from one step to the next, and all of them depend on that text being the right one. When a step receives the wrong text, or a reply is parsed wrongly, the second look is applied to the wrong material. Debate over retrieved evidence belongs to this family. The findings of Section~\ref{sec:3.1.4} on the public implementation of the baseline protocol are failures of exactly these text interfaces.
+
+\subsection{Retrieval-augmented generation}\label{sec:2.2}
+
+Retrieval-augmented generation (RAG) conditions a generator on passages retrieved from an external corpus. \citet{lewis2020rag} combined a dense passage retriever \citep{karpukhin2020dpr} with a sequence-to-sequence generator and trained both together. REALM \citep{guu2020realm} brought retrieval into the pre-training of the language model, and Fusion-in-Decoder \citep{izacard2021fid} showed that a reader can combine many passages when each one is encoded separately. With instruction-following models, retrieval is mostly used without training: the retrieved passages are placed in the prompt. The survey of \citet{gao2023ragsurvey} sorts such systems into naive, advanced and modular RAG and names the selection, ordering and compression of passages as the main design choices of the advanced kind. Structured sources such as knowledge graphs serve the same purpose of grounding a model in external facts \citep{cai2025kgllm}. For multi-hop questions, IRCoT \citep{trivedi2023ircot} alternates retrieval with chain-of-thought steps, and Self-RAG \citep{asai2024selfrag} trains a model to decide when to retrieve and to judge whether a retrieved passage supports its output.
+
+The baseline uses retrieval in the prompt-based way. Passages were retrieved once per question from Wikipedia and from Google search and are shipped with the benchmark files, and the agents decide which of them to read. What the agents can learn therefore depends on what the pool contains and, as the next subsection argues, on the order in which the pool is listed.
+
+\subsection{Ordering of retrieved evidence}\label{sec:2.3}
+
+\citet{liu2024lost} found that language models use long contexts unevenly: accuracy is highest when the relevant passage stands at the beginning or the end of the context and falls when it stands in the middle. In the baseline an agent sees the whole pool when it selects passages, so the position of an answer-bearing passage in the listing may decide whether the passage is selected. Two classical tools order candidates without labels. BM25 \citep{robertson2009bm25} scores a passage by the frequency of the query terms in it, weighted by their rarity in the collection and normalised by the length of the passage. Reciprocal rank fusion \citep{cormack2009rrf} combines several rankings by summing, for each item, the reciprocal of a constant plus its rank in each list. RRF needs no training data, and Cormack et al. found it better than the individual rankings and than learned fusion methods. The framework fuses the retrieval rank shipped with the data with a BM25 rank computed from the question, so the order of the pool uses neither a gold answer nor a model.
+
+\subsection{Attribution, hallucination and verification}\label{sec:2.4}
+
+A generated answer can be wrong although the correct evidence is in the context \citep{ji2023hallucination}. ALCE \citep{gao2023alce} is a benchmark in which a model must cite the passages that support each of its statements, scored by citation recall and precision. \citet{rashkin2023attribution} define attribution to identified sources as a property that humans can judge and models can approximate. FActScore \citep{min2023factscore} splits a long answer into atomic facts and checks each against a knowledge source, and SelfCheckGPT \citep{manakul2023selfcheckgpt} detects unsupported statements by sampling several answers and measuring their agreement, without external evidence. In software engineering, the output of a language model is likewise checked by external tools and feedback loops rather than trusted as generated \citep{dolcetti2025verification}. \citet{jacovi2020faithful} add a conceptual point: an explanation is faithful only if it reflects the process that produced the decision.
+
+The framework takes a narrow position here. Its decision trace records what the pipeline did, which makes the trace faithful to the process by construction, and its support check is a lexical test of whether the answer string occurs in a cited passage. The test is cheap and deterministic. It detects a missing answer string and nothing more; in particular it does not establish entailment. A learned attribution model could take its place without any other change to the method.
+
+\subsection{Reproducible and statistically sound evaluation}\label{sec:2.5}
+
+\citet{pineau2021reproducibility} describe a reproducibility checklist for machine-learning research that asks, among other items, for released code, exact data versions and the number of evaluation runs. A survey of computer science journals found that reproducibility policies and their enforcement vary widely and that software is still weakly recognised as a research artefact \citep{hernandez2025reproducible}. \citet{dror2018hitchhiker} review significance testing in natural language processing and recommend paired tests whenever two systems answer the same items. For binary outcomes on the same questions, the exact McNemar test \citep{mcnemar1947} compares the discordant pairs. The bootstrap \citep{efron1979bootstrap} gives confidence intervals without distributional assumptions, and the Holm procedure \citep{holm1979} controls the family-wise error rate when several datasets are tested. Exact match (EM) and token-level F1 for extractive question answering follow the SQuAD definitions \citep{rajpurkar2016squad}. A language model used as a judge of correctness shows position and verbosity biases, so its agreement with human judgement has to be checked before its scores are trusted \citep{zheng2023judge}. The protocol of this study follows these recommendations and scores answers with EM and F1, which need no model as judge.
+
+\subsection{Position of the proposed framework}\label{sec:2.6}
+
+Table~\ref{tab:1} compares representative methods by the capabilities listed. Debate methods without retrieval rely on model-internal knowledge, while single-model retrieval methods do not include a debating agent. ALCE adds answer citations but not debate. Among the representative methods compared in Table~\ref{tab:1}, the baseline protocol (MADKE) combines multi-agent debate with per-agent evidence selection. The proposed framework adds explicit failure handling, evidence ordering, process tracing, and bounded verification to this setting and keeps its debate protocol as the substrate.
+
+\begin{table}[H]
+\caption{Capabilities of representative methods (\checkmark{} = provided by the method as published).}
+\label{tab:1}
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & Multiple & External & Per-agent & Answer & Bounded & Failure\\
+Method & agents & evidence & selection & citations & verification & handling\\
+\midrule
+Multi-agent debate \citep{du2024debate} & \checkmark & & & & & \\
+Debate with judge \citep{liang2024divergent} & \checkmark & & & & & \\
+RAG \citep{lewis2020rag} & & \checkmark & & & & \\
+ALCE \citep{gao2023alce} & & \checkmark & & \checkmark & & \\
+MADKE \citep{wang2025madke} & \checkmark & \checkmark & \checkmark & & & \\
+MADKE-X (this study) & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Materials and methods}\label{sec:3}
+
+This section describes the baseline debate protocol and the inspection of its public implementation (Section~\ref{sec:3.1}), the proposed method (Section~\ref{sec:3.2}), its cost (Section~\ref{sec:3.3}) and the experimental design (Section~\ref{sec:3.4}). The symbols are defined where they first occur and are collected in Supplementary Table S1.
+
+\subsection{The baseline debate protocol and its implementation}\label{sec:3.1}
+
+The baseline is described from its paper \citep{wang2025madke} and its implementation from the public repository \citep{madke2025code} at commit 9cd57ca. The data files of that repository are used unaltered throughout this study.
+
+\subsubsection{Debate procedure}\label{sec:3.1.1}
+
+Let $q$ be a question and $E$ a pool of retrieved passages. The baseline runs $A$ debating agents for at most $R$ rounds. In every round, each agent $i \in \{1,\dots,A\}$ makes two model calls. In the first, the agent sees the whole pool, each passage preceded by its index in square brackets, together with its own previous answer. It is asked to think step by step and to return the indices of up to three helpful passages in square brackets, or to add the marker [No Found] at the end of its reply when the pool holds nothing useful. In the second call, the agent sees the passages it selected, its own previous answer and the answers of the other agents, and writes a new answer that ends with the final answer in square brackets. When all agents have answered, a judge agent receives the question and the answers and replies with [Yes] if the answers agree and with [No] otherwise. When the judge replies [Yes], or when the last round is reached, a summariser agent receives the question and the debate transcript and writes the final answer, again in square brackets.
+
+With $A$ agents and $R$ rounds, the number of model calls per question is at most 
+\begin{equation}
+C_{\max} = R\,(2A + 1) + 1,
+\label{eq:calls}
+\end{equation}
+where $2A$ counts the selection and answer calls of the agents in one round, the term $1$ inside the parentheses counts the judge, and the final $1$ counts the summariser. The published setting is $A=2$, $R=3$ and temperature 0.5, which gives $C_{\max}=16$. A debate that the judge ends before round $R$ uses fewer calls.
+
+\subsubsection{Benchmarks and evidence pools}\label{sec:3.1.2}
+
+The baseline is evaluated on TriviaQA \citep{joshi2017triviaqa}, Natural Questions (NQ) \citep{kwiatkowski2019nq}, HotpotQA \citep{yang2018hotpotqa}, 2WikiMultihopQA \citep{ho2020twowiki}, FEVER \citep{thorne2018fever} and a medical multiple-choice set, with 500 sampled questions per dataset and 595 for the medical set. The repository ships the first five as JSON files of 500 records each. A record holds the question, the gold answers, ten Wikipedia passages found by dense passage retrieval \citep{karpukhin2020dpr} and up to ten Google search snippets, each list in retrieval order. A Wikipedia passage has about 100 words and a Google snippet about 25. The medical set is not shipped and lies outside this study.
+
+FEVER differs from the other four datasets. Its gold labels are the verdicts SUPPORTS, REFUTES and NOT ENOUGH INFO (168, 166 and 166 claims) and not answer strings, so it is scored by exact match on the label, and measures that look for an answer string in a passage do not apply to it. The same holds for the 35 HotpotQA and 32 2WikiMultihopQA questions whose gold answer is ``yes'' or ``no''. They are left out of those measures, which then cover 465 and 468 questions of the two datasets.
+
+The paper specifies a pool of the top five Wikipedia passages and five Google results per question. The shipped files bound what any method can reach on them. Even in the larger pool of ten Wikipedia and five Google passages, a passage that contains a gold answer exists for 83.8\% of the TriviaQA and 86.6\% of the NQ questions, but only for 51.6\% of the HotpotQA and 41.2\% of the 2WikiMultihopQA questions (Section~\ref{sec:4.6}). On the two multi-hop datasets no ordering or selection method can lift this ceiling.
+
+\subsubsection{Evaluation as published}\label{sec:3.1.3}
+
+The paper reports token-level F1 and a GPT-4 correctness score for the four question-answering datasets and exact match for FEVER. The backbones are GPT-3.5-Turbo, Qwen1.5-32B-Chat and Qwen1.5-72B-Chat, with GPT-4-Turbo as a single-agent reference. Two statistics describe the debate. The consistency ratio (Cons) is the share of questions on which the agents reached agreement, and the consistent-and-correct ratio (Co2) is the share on which they agreed on a correct answer. The difference between the two is the share of questions on which the agents agreed on a wrong answer. All results are point estimates; the paper gives no confidence intervals and no significance tests.
+
+\subsubsection{Inspection of the public implementation}\label{sec:3.1.4}
+
+The repository was read at the commit named above, and each finding below refers to a statement of its code. The findings on the parsers, the summariser call, the consistency statistics and the handling of errors were also reproduced, by unit tests of the affected functions and by running the logic of the baseline again under scripted agents (Section~\ref{sec:3.4.5}). Table~\ref{tab:2} lists the findings with their consequence and with the part of MADKE-X that addresses them. Findings C1--C8 concern the code of the debate and of its evaluation, P1--P3 the evidence pool, R1 the reporting and X1 the output.
+
+\begin{table}[H]
+\caption{Findings on the public baseline implementation (commit 9cd57ca) and the part of MADKE-X that addresses each.}
+\label{tab:2}
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.7cm}>{\raggedright\arraybackslash}p{6.4cm}>{\raggedright\arraybackslash}p{6.4cm}>{\raggedright\arraybackslash}p{3.0cm}@{}}
+\toprule
+ID & Finding & Consequence & Addressed by\\
+\midrule
+C1 & The summariser is called with the debate transcript and the question in swapped positions. & The line ``Question:'' of every summariser prompt holds the replies of the agents. & Keyword binding (Section~\ref{sec:3.2.1})\\
+C2 & The test file is read with the slice \texttt{[59:]}. & An unmodified run answers 441 of the 500 questions. & Explicit index range\\
+C3 & The selection parser reads only brackets that hold one integer and one spelling of the not-found marker; passages are delivered in reverse order. & A list in one bracket delivers no passage; a marker in another spelling is ignored. & Equation~\ref{eq:parse}\\
+C4 & The judge counts as agreeing only if a bracket holds exactly \texttt{Yes}. & \texttt{[yes]}, \texttt{["Yes"]} and \texttt{[Yes.]} count as disagreement; a repeated agent answer \texttt{[Yes]} counts as agreement. & Equation~\ref{eq:verdict}\\
+C5 & The evaluation script looks for \texttt{[Yes]} among the keys of the dictionary that stores the last round. & Agreement reached in the last round is never counted in Cons. & Equation~\ref{eq:cons}\\
+C6 & Co2 uses the same flag and a GPT-4 judgement of correctness. & Co2 inherits C5 and needs a paid model. & Equation~\ref{eq:cons} with exact match\\
+C7 & A failed request is retried by unbounded recursion; TLS certificates are not verified. & A persistent failure blocks the run; the server is not authenticated. & Equation~\ref{eq:call}\\
+C8 & An error object of the API becomes the reply (its message, or the word \texttt{Error}). & Error text enters the debate and is scored as an answer. & Equations~\ref{eq:call}--\ref{eq:status}\\
+P1 & The default pool has 10 Wikipedia and 5 Google passages; the paper specifies 5 and 5. & MADKE-X lists 44.5\% fewer tokens per selection call (Table~\ref{tab:9}). & Equation~\ref{eq:pool}\\
+P2 & Duplicate passages are not removed. & 60 passages of the specified pools repeat an earlier passage. & Equation~\ref{eq:dedup}\\
+P3 & Wikipedia passages are listed first for every question. & Answer-bearing passages, often Google snippets, come late (Table~\ref{tab:7}). & Equations~\ref{eq:bm25}--\ref{eq:rrf}\\
+R1 & Results are point estimates without intervals or tests. & A claimed difference between two methods cannot be tested. & Paired protocol (Section~\ref{sec:3.4.4})\\
+X1 & The output holds the raw prompts and replies only. & No structured link leads from an answer to its evidence. & Trace, Equation~\ref{eq:support}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The findings describe the code that is published. They do not show which code produced the published numbers, and finding C2 is a case in point. The shares printed in the main table of the paper are multiples of 1/500 in 94 of 95 cells (the exception is 0.625). This fits an evaluation on 500 questions; shares of 441 questions would end in an odd digit about half of the time. The slice is therefore most probably a leftover of an interrupted run that was resumed. It matters for anyone who runs the baseline today and leaves the published table unaffected.
+
+Some choices of the baseline are sensible and are kept. Reading the selection from the end of the reply suits an agent that reasons first and concludes last. The framework keeps this reading and only widens what counts as a selection (Section~\ref{sec:3.2.1}).
+
+The findings also interact. With C3, an agent that writes its selection as a list reads no evidence in that round. With C4 and C5, debates run longer than needed and the reported consistency is too low. With C1, the final answer is written from a mislabelled prompt even when the debate went well, and with C8 a temporary failure of the API becomes a wrong answer instead of a missing one. None of these effects depends on the quality of the backbone model, which is why they can be measured directly with scripted agents (Section~\ref{sec:4}).
+
+\subsection{The proposed method: MADKE-X}\label{sec:3.2}
+
+The framework keeps the debate of the baseline as its substrate and governs what surrounds it. The agents, the debate prompts, the round budget and the order of selecting, answering, judging and summarising are those of Section~\ref{sec:3.1}. Four components are added, and each one answers a group of the findings in Table~\ref{tab:2}. The failure-aware interface layer (Section~\ref{sec:3.2.1}) governs the text that passes between the model and the pipeline. The evidence governor (Section~\ref{sec:3.2.2}) decides which passages enter the pool and in which order they are listed. The decision trace with citations (Section~\ref{sec:3.2.3}) records what the pipeline did for a question and checks whether the final answer occurs in the passages the summariser cites. The bounded verification step (Section~\ref{sec:3.2.4}) gives the summariser one more attempt when that check fails. Figure~\ref{fig:1} shows the complete method, from the shipped question and passage lists to the final answer and its trace. Every equation below corresponds to one function of the baseline code, and pseudocode for the parser, the governor, the support check and the control flow is given in Supplementary Algorithms S1--S4.
+
+\begin{figure}[H]
+\begin{center}
+\includegraphics[width=\linewidth]{Figure 1.jpg}
+\end{center}
+\caption{Complete methodology of MADKE-X, from the shipped question and passage lists to the final answer and its decision trace. \textbf{(1)} Grey: input as shipped with the baseline and the reference statistics derived from it. \textbf{(2)} Teal: the evidence governor. \textbf{(3)} Blue: one debate round, with agents, prompts and control flow as in the baseline. \textbf{(4)} Purple: summarisation, support check and bounded verification; green: output and the decision trace that every stage writes. Orange: the failure-aware client through which every model call passes. Equation numbers refer to Section~\ref{sec:3.2}.}\label{fig:1}
+\end{figure}
+
+\subsubsection{Failure-aware interface layer}\label{sec:3.2.1}
+
+The interface layer sits between the debate and the model server. It has five parts: an explicit result for every model call, keyword binding of the summariser prompt, a parser for the evidence selection, a parser for the verdict of the judge, and the debate statistics computed from the stored verdicts.
+
+\textbf{Explicit call results and scoring on the completed set.} A call to the model returns a tuple instead of a bare string, 
+\begin{equation}
+\mathrm{call}(\mathbf{m}) = (\mathrm{ok},\; s,\; \epsilon,\; \tau), \qquad 1 \le \tau \le T_{\max}+1,
+\label{eq:call}
+\end{equation}
+where $\mathbf{m}$ is the list of messages sent to the model, $\mathrm{ok}\in\{0,1\}$ states whether a usable reply was received, $s$ is the text of the reply (empty when $\mathrm{ok}=0$), $\epsilon$ describes the error, $\tau$ is the number of attempts made and $T_{\max}$ is the retry budget (three, with exponential back-off). Network errors, time-outs, rate limits, server errors and unreadable responses are retried; other client errors fail at once. The status of a question follows from its mandatory calls, which are the selection, answer, judge and summariser calls: 
+\begin{equation}
+\begin{aligned}
+\mathrm{status}(q) &=
+\begin{cases}
+\text{failed} & \text{if a mandatory call of } q \text{ ends with } \mathrm{ok}=0,\\
+\text{completed} & \text{otherwise},
+\end{cases}\\
+Q_c &= \{q \in Q : \mathrm{status}(q)=\text{completed}\}.
+\end{aligned}
+\label{eq:status}
+\end{equation}
+
+Accuracy is computed on the completed set only. With $\hat y_q$ the final answer of $q$, $G_q$ its set of gold answers and $\mathrm{norm}(\cdot)$ the SQuAD answer normalisation \citep{rajpurkar2016squad}, 
+\begin{equation}
+\begin{aligned}
+\mathrm{EM} &= \frac{1}{|Q_c|}\sum_{q\in Q_c} \max_{g\in G_q} \mathbf{1}\big[\mathrm{norm}(\hat y_q)=\mathrm{norm}(g)\big],\\
+\mathrm{F1} &= \frac{1}{|Q_c|}\sum_{q\in Q_c} \max_{g\in G_q} F_1\big(\mathrm{norm}(\hat y_q),\mathrm{norm}(g)\big),
+\end{aligned}
+\label{eq:emf1}
+\end{equation}
+where $\mathbf{1}[\cdot]$ is the indicator function and $F_1$ is the harmonic mean of token precision and recall between the prediction and a gold answer. The number of failed questions $|Q\setminus Q_c|$ is reported next to every accuracy value, so a run that loses many questions cannot pass as a clean one. Leaving failed questions out could still favour a system that loses its hard questions. Every accuracy value is therefore also computed with all questions in the denominator, $\mathrm{EM}_{\mathrm{all}}=\mathrm{EM}\,|Q_c|/|Q|$ and likewise for F1, which counts a failed question as wrong. The two values are equal when no call fails; otherwise the accuracy that the system would have reached without failures lies between $\mathrm{EM}_{\mathrm{all}}$ and $\mathrm{EM}_{\mathrm{all}}+|Q\setminus Q_c|/|Q|$.
+
+\emph{Replaced behaviour.} In the baseline, a request that raises an exception is repeated without limit, and an error object returned by the server becomes the reply of the agent. The error text then enters the debate, can be taken over by the other agent and is finally scored as a wrong answer (findings C7 and C8). Equations~\ref{eq:call}--\ref{eq:emf1} turn such a failure into a counted and excluded question (Section~\ref{sec:4.4}). Without failures every question completes and Equation~\ref{eq:emf1} reduces to the usual definitions. The same client verifies TLS certificates unless the user switches verification off for a local server.
+
+\textbf{Keyword binding of the summariser prompt.} The summariser prompt has a slot for the question and a slot for the debate transcript. The framework passes both by name, and a positional call is rejected by the interpreter. Each record stores whether the last line of the prompt that starts with ``Question:'' holds the question. The baseline passes the two arguments by position and in the wrong order (finding C1). A swapped prompt still contains the question and the debate, so a capable model may cope with it.
+
+\textbf{Evidence selection parser.} Let $\mathrm{br}(r)=(u_1,\dots,u_\ell)$ be the bracket groups of a selection reply $r$ and $Z(r)=(z_1,\dots,z_n)$ the integers that occur in these groups, both in written order. With pool size $m$ and cap $k=3$,
+\begin{equation}
+\begin{aligned}
+\mathrm{NF}(r) &= \mathbf{1}\big[\exists j: u_j \text{ matches } \texttt{no[- ]?found} \text{ (any case)}\big],\\
+Z^{\mathrm{in}} &= (z_j : 0\le z_j<m), \qquad D = \mathrm{last}\big(Z^{\mathrm{in}}\big),\\
+O &= \mathrm{first}\big((z_j : z_j<0 \,\vee\, z_j\ge m)\big),\\
+\mathrm{parse}(r,m,k) &=
+\begin{cases}
+\big(\varnothing,\ 1,\ D,\ \varnothing,\ O\big) & \text{if } \mathrm{NF}(r)=1,\\
+\big(D_{n_D-k+1:n_D},\ 0,\ \varnothing,\ D_{1:n_D-k},\ O\big) & \text{otherwise},
+\end{cases}
+\end{aligned}
+\label{eq:parse}
+\end{equation}
+where $Z^{\mathrm{in}}$ holds the valid identifiers in written order with repetitions, $\mathrm{last}(\cdot)$ keeps every identifier once, at the position of its last occurrence, $\mathrm{first}(\cdot)$ keeps it at its first occurrence, and $n_D=|D|$. The five components of the result are the delivered identifiers, the not-found flag, the ignored identifiers, the dropped identifiers and the out-of-range identifiers. $D_{n_D-k+1:n_D}$ denotes the last $k$ elements of $D$ (all of $D$ when $n_D\le k$) and $D_{1:n_D-k}$ the elements before them. The identifiers delivered to agent $i$ in round $r$ are $I_i^{(r)}=D_{n_D-k+1:n_D}$, and $U_q=\bigcup_{i,r} I_i^{(r)}$ is their union over all agents and rounds (Supplementary Algorithm S1).
+
+The parser treats the end of the reply as the selection. The selection prompt asks the agent to think step by step and to put the not-found marker at the end, so an agent may mention passages while it reasons and state its choice last. The same convention holds elsewhere in the pipeline, where the last bracket group is the answer and the last verdict word is the verdict. The baseline reads the reply from the end as well, and Equation~\ref{eq:parse} keeps this choice: for every reply that the baseline can read, both parsers deliver the same passages. They differ in three respects. Equation~\ref{eq:parse} reads the integers inside any bracket group, so a list in one bracket is understood. It recognises the not-found marker in any spelling. And it delivers the passages in the order in which the agent wrote them, where the baseline delivers them in reverse. The order of delivery has less weight than the set, since it only changes the sequence in which a debater reads its passages.
+
+\textbf{Judge verdict and stopping round.} For the judge reply $j_r$ of round $r$, the verdict is read from the last bracket group that holds a verdict word: 
+\begin{equation}
+\begin{aligned}
+v_r = \psi(j_r) &=
+\begin{cases}
+\mathrm{strip}(u^\ast) & \text{if } u^\ast \text{ exists},\\
+\text{unparsed} & \text{otherwise},
+\end{cases}\\
+R_q &= \min\big(\{r : v_r=\text{yes}\}\cup\{R\}\big),
+\end{aligned}
+\label{eq:verdict}
+\end{equation}
+where strip removes quotes, punctuation and spaces at both ends of a group and converts it to lower case, and $u^\ast$ is the last group $u\in\mathrm{br}(j_r)$ with $\mathrm{strip}(u)\in\{\text{yes},\text{no}\}$. The debate stops after round $R_q$ and the summariser is called once. An unparsed verdict counts as no agreement and is recorded as such. The baseline takes the judge to agree if some bracket group equals Yes (finding C4), and every additional round costs $2A+1=5$ model calls.
+
+\textbf{Debate statistics.} The two statistics of the baseline are computed on the completed set from the stored verdicts: 
+\begin{equation}
+\begin{aligned}
+\mathrm{Cons} &= \frac{1}{|Q_c|}\sum_{q\in Q_c} \gamma_q, \qquad \gamma_q = \mathbf{1}\Big[\exists\, r\le R_q : v_r^{(q)}=\text{yes}\Big],\\
+\mathrm{Co2} &= \frac{1}{|Q_c|}\sum_{q\in Q_c} \gamma_q\, c_q, \qquad c_q = \max_{g\in G_q}\mathbf{1}\big[\mathrm{norm}(\hat y_q)=\mathrm{norm}(g)\big].
+\end{aligned}
+\label{eq:cons}
+\end{equation}
+Here $v_r^{(q)}$ is the verdict of round $r$ for question $q$, $\gamma_q$ states whether the judge reported agreement in any executed round, the last one included, and $c_q$ states whether the final answer is an exact match. The baseline judges correctness with GPT-4 on the question-answering datasets. Equation~\ref{eq:cons} uses exact match on every dataset, which needs no paid model. Exact match is stricter than a model judge, so the level of Co2 is not comparable with the published values, while the two systems of this study are compared under one criterion. The evaluation script of the baseline counts a debate as consistent if it stopped before the last round. For a debate that used all rounds it tests whether [Yes] is a member of the dictionary that stores the round; that test compares the string with the keys of the dictionary and never succeeds (finding C5).
+
+\subsubsection{Evidence governor}\label{sec:3.2.2}
+
+The evidence governor builds the pool that is shown to the agents. It takes the specified number of passages from each source, removes duplicates and orders the rest by fusing two rankings. It uses neither a gold answer nor a model, so it can be applied to any question at inference time (Supplementary Algorithm S2).
+
+\textbf{Pool construction.} Let $W$ and $G$ be the Wikipedia and Google passage lists of $q$ in retrieval order. The candidate list is the concatenation of the first $w$ Wikipedia and the first $g$ Google passages, each labelled with its source and its rank in that source:
+\begin{equation}
+\begin{aligned}
+E^{(0)} &= W_{1:w} \,\|\, G_{1:g},\\
+\rho(e) &= \text{rank of } e \text{ in its source list}, \qquad \pi(e) = \text{position of } e \text{ in } E^{(0)},
+\end{aligned}
+\label{eq:pool}
+\end{equation}
+where $\|$ denotes concatenation, $w=g=5$ as specified for the baseline, and $\rho(e)\in\{1,\dots,5\}$.
+
+\textbf{De-duplication.} A passage is kept only if no earlier passage has the same normalised text: 
+\begin{equation}
+E^{(1)} = \big\{ e\in E^{(0)} : \nexists\, e'\in E^{(0)} \text{ with } \pi(e')<\pi(e) \text{ and } \nu(e')=\nu(e) \big\},
+\label{eq:dedup}
+\end{equation}
+where $\nu$ converts the text to lower case, replaces punctuation by spaces and collapses whitespace. Copies that differ only in case, spacing or punctuation are thus recognised as one passage.
+
+\textbf{Question-only BM25 rank.} Each remaining passage is scored against the question with Okapi BM25:
+\begin{equation}
+\begin{aligned}
+\mathrm{BM25}(q,e) &= \sum_{t\in q} \mathrm{idf}(t)\;
+\frac{f(t,e)\,(k_1+1)}{f(t,e)+k_1\big(1-b+b\,|e|/\bar L_B\big)},\\
+\mathrm{idf}(t) &= \ln\!\Big(\frac{N_B-n_t+0.5}{n_t+0.5}+1\Big),
+\end{aligned}
+\label{eq:bm25}
+\end{equation}
+where $t$ runs over the tokens of the question, $f(t,e)$ is the frequency of $t$ in $e$, $|e|$ is the length of $e$ in tokens, and $k_1=1.5$ and $b=0.75$ are the usual constants. The statistics come from a reference set $B$: $N_B$ is the number of passages in $B$, $n_t$ the number of them that contain $t$, and $\bar L_B$ their mean length. $B$ consists of all passages that can enter a pool, that is, the first $w$ Wikipedia and the first $g$ Google passages of every question in the benchmark file (4,770 to 4,996 passages). It is built once per file, uses no gold answer and does not depend on which questions are evaluated, so a run in batches builds the same pools as a single run. The lexical rank $\beta(e)\in\{1,\dots,|E^{(1)}|\}$ is the position of $e$ when the passages are sorted by decreasing score, with ties broken by $\pi(e)$.
+
+The statistics come from $B$ and not from the pool itself. The ten passages of one pool were all retrieved for the same question, so the terms of that question occur in most of them. Document frequencies counted inside the pool would give exactly these terms a weight close to zero.
+
+\textbf{Reciprocal rank fusion.} The final order combines the retrieval rank with the lexical rank: 
+\begin{equation}
+S_{\mathrm{RRF}}(q,e) = \frac{1}{\kappa+\rho(e)} + \frac{1}{\kappa+\beta(e)}, \qquad \kappa = 60, \qquad
+E = \operatorname{sort}_{\downarrow S_{\mathrm{RRF}},\,\uparrow \pi}\big(E^{(1)}\big),
+\label{eq:rrf}
+\end{equation}
+where $\kappa$ is the smoothing constant recommended by \citet{cormack2009rrf}, which keeps a single first place from dominating the fused score, and ties are broken by the position in the concatenated list. The 0-based position of a passage in $E$ is the identifier that is shown to the agents and used in citations.
+
+\emph{Replaced behaviour.} Equation~\ref{eq:pool} replaces the default pool of the baseline, ten Wikipedia and five Google passages, by the specified five and five (finding P1). Equation~\ref{eq:dedup} removes the duplicates that the baseline keeps (P2), and Equations~\ref{eq:bm25} and~\ref{eq:rrf} replace the fixed listing of Wikipedia before Google passages (P3). The effects are measured in Sections~\ref{sec:4.5} and~\ref{sec:4.6}.
+
+\subsubsection{Decision trace and citations}\label{sec:3.2.3}
+
+Every answer record carries a trace with four parts: (i) the pool manifest, that is, the index, source, source rank and SHA-256 digest of every passage; (ii) for every round and agent, the identifiers delivered, together with the dropped, ignored and out-of-range identifiers of Equation~\ref{eq:parse}; (iii) the verdict of every round as parsed by Equation~\ref{eq:verdict}; and (iv) the final answer, the passages it cites and the result of a support check. The trace is written by the pipeline itself. It describes what was done and is not a rationalisation produced afterwards.
+
+\textbf{Citations.} The summariser is shown the passages in $U_{q}$, each labelled \texttt{\{E\#\}} with its pool index, and is asked to cite the passages that state the answer, or to write \texttt{\{E-none\}} if none does. Curly braces are used because square brackets already delimit the answer. The summariser of the framework therefore has a prompt of its own: it adds the list of citable passages and the citation instruction to the summariser prompt of the baseline and gives one worked example with a citation, where the baseline gives three examples for the question-answering datasets and one for FEVER. The cited identifiers and the valid ones among them are 
+\begin{equation}
+C = \mathrm{first}\big((c : \texttt{\{E}c\texttt{\}} \text{ occurs in } s)\big),
+\qquad
+C^\star = \{c\in C : 0\le c<m \;\wedge\; c\in U_q\},
+\label{eq:cite}
+\end{equation}
+where $s$ is the reply of the summariser. A citation is valid only if it points into the pool and to a passage that some agent selected.
+
+\textbf{Lexical support check.} Let $\hat y$ be the answer taken from the last bracket group of $s$, and let $\mathcal{V}=\{\text{yes},\text{no},\text{supports},\text{refutes},\text{not enough info}\}$ be the set of verdict answers. Then 
+\begin{equation}
+\sigma =
+\begin{cases}
+\text{not\_applicable} & \text{if } q \text{ is a FEVER claim or } \nu(\hat y)\in\mathcal{V},\\
+\text{empty\_answer} & \text{if } \nu(\hat y)=\varepsilon,\\
+\text{no\_citation} & \text{if } C^\star=\varnothing,\\
+\text{supported} & \text{if } \exists\, c\in C^\star : \nu(\hat y) \sqsubseteq_{w} \nu(E_c),\\
+\text{cited\_but\_answer\_not\_found} & \text{otherwise},
+\end{cases}
+\label{eq:support}
+\end{equation}
+where the cases are tested from top to bottom, $\varepsilon$ is the empty string and $x\sqsubseteq_w y$ means that $x$ occurs in $y$ as a sequence of whole words. Whole-word matching keeps ``Paris'' from being found in ``comparison'' and ``5'' in ``1957''. A verdict such as ``yes'' is not an answer span that a passage could contain, so the check is not applied to it. The support rate over the set $Q_c^{\mathrm{app}}$ of completed questions with an applicable status is 
+\begin{equation}
+\mathrm{SR} = \frac{1}{|Q_c^{\mathrm{app}}|}\sum_{q\in Q_c^{\mathrm{app}}} \mathbf{1}\big[\sigma_q=\text{supported}\big].
+\label{eq:sr}
+\end{equation}
+
+The baseline stores the raw prompts and replies of every round. The evidence behind an answer can be recovered from them only by parsing the prompts again, and nothing states which passages support the final answer (finding X1). The check is conservative by design. It detects that the answer string is absent from the cited passages; a correct paraphrase is therefore flagged as unsupported, and a string that occurs by coincidence is accepted. In return it needs no model, and anyone can recompute its outcome from the trace (Supplementary Algorithm S3).
+
+\subsubsection{Bounded verification}\label{sec:3.2.4}
+
+When the support check of the summariser answer fails, MADKE-X calls the summariser once more. The call lists the passages in $U_q$ and instructs the model to answer only if one of them states the answer, citing that passage, and otherwise to abstain with \texttt{[Unsupported] \{E-none\}}. The second reply $s'$ is requested only if the trigger holds, and its answer is adopted only if it is supported:
+\begin{equation}
+\begin{aligned}
+&\text{trigger:}\quad \sigma(\hat y, C^\star, E) \notin \{\text{supported},\ \text{not\_applicable}\},\\
+&\hat y_{\mathrm{final}} =
+\begin{cases}
+\hat y' & \text{if } \sigma(\hat y', C'^\star, E) = \text{supported},\\
+\hat y & \text{otherwise},
+\end{cases}
+\end{aligned}
+\label{eq:verify}
+\end{equation}
+where $\hat y'$ and $C'^\star$ are the answer and the valid citations of $s'$, obtained with Equation~\ref{eq:cite}. An abstention is never adopted, because it cites no passage. A verification call that fails leaves the first answer in place and does not fail the question, since the step is optional. The number of model calls per question is bounded by 
+\begin{equation}
+C_{\mathrm{X}}(q) \le R_q\,(2A+1) + 1 + 1 \le C_{\max}+1,
+\label{eq:callbound}
+\end{equation}
+with $C_{\max}$ from Equation~\ref{eq:calls}. The step replaces an answer only by a supported one, and it is never applied to a supported answer. Supplementary Algorithm S4 shows how the step fits into the control flow.
+
+\subsubsection{How the components work together}\label{sec:3.2.5}
+
+The four components act at different stages and depend on each other. The governor determines which evidence can be selected and where it stands in the listing. The parser of Equation~\ref{eq:parse} makes sure that the passages an agent asks for are the passages it receives, so the better order reaches the agents. The verdict parser of Equation~\ref{eq:verdict} ends the debate when the agents agree, which saves calls and keeps the debate from drifting away from an agreed answer. The trace of Equations~\ref{eq:cite}--\ref{eq:support} makes the effect of all three visible for every question, and the client of Equations~\ref{eq:call}--\ref{eq:emf1} ensures that a score is computed only from questions whose calls all succeeded. The selection, answer and judge prompts are those of the baseline. Only the summariser prompt differs, as described in Section~\ref{sec:3.2.3}.
+
+\subsection{Complexity analysis}\label{sec:3.3}
+
+Let $L$ be the mean passage length in tokens, $|q|$ the number of question tokens and $V_B$ the size of the vocabulary of the reference set. Supplementary Table S2 summarises the comparison.
+
+\textbf{Model calls.} Both systems make at most $R(2A+1)+1$ calls per question (Equation~\ref{eq:calls}), which is 16 in the published setting. The framework adds at most one verification call (Equation~\ref{eq:callbound}), so its worst case is 17 calls, an increase of 6.25\%. A model call takes seconds, and every other operation in either pipeline takes less than a millisecond per question, so the number of calls dominates the running time of both systems. The framework does not necessarily make more calls than the baseline. A debate that ends in the round of agreement saves $2A+1=5$ calls for each round that is not run.
+
+\textbf{Input tokens.} A selection call lists the whole pool. With the default of the baseline the listing holds up to 15 passages, with the specified pool at most 10. A Wikipedia passage is about four times as long as a Google snippet, so dropping five Wikipedia passages removes 44.5\% of the listing tokens, more than the one third of the passages would suggest. A question has at most $AR=6$ selection calls, so the saving is up to 4,703 input tokens per question. The answer and judge prompts do not depend on the pool size. The summariser prompt of MADKE-X is longer than that of the baseline by the listing of the passages in $U_q$, with $|U_q|\le\min(m,kAR)$.
+
+\textbf{Pool construction, memory and trace.} The baseline slices two lists, which costs $O(1)$. The framework normalises every candidate passage for de-duplication, which costs $O(mL)$. It then tokenises the candidates and scores them against the question with the stored statistics, which costs $O(mL+m|q|)$, and sorts them, which costs $O(m\log m)$. The reference statistics are built once per benchmark file in $O(N_B L)$ time and $O(V_B)$ memory. The trace of a question stores at most $kAR$ delivered identifiers, the dropped, ignored and out-of-range identifiers, $R$ verdicts, the citations and the $m$ manifest entries, that is, $O(kAR+m)$ items. The measured costs are reported in Section~\ref{sec:4.6}.
+
+\subsection{Experimental design}\label{sec:3.4}
+
+The design repeats the evaluation of the baseline wherever the shipped material allows it, so that the baseline and MADKE-X are compared like for like, and it adds the statistical procedures that the original evaluation lacks. Three research questions organise it. \emph{RQ1 (implementation fidelity):} does MADKE-X execute the published debate procedure more faithfully than the baseline implementation under controlled replies? \emph{RQ2 (evidence ordering):} does the evidence governor place answer-bearing passages earlier, and what coverage and token-cost trade-off does the specified pool introduce? \emph{RQ3 (operational efficiency and traceability):} how do the systems compare in model-call count, input-token usage, computational overhead, trace completeness, and bounded-verification behaviour under controlled replies? These questions concern properties of the supplied data and pipeline implementations that can be evaluated without relying on language-model reasoning quality. Supplementary Table S3 compares this study's evaluation design with that of the baseline.
+
+\subsubsection{Datasets and pools}\label{sec:3.4.1}
+
+The five shipped JSON files are used exactly as distributed. Their SHA-256 digests are verified before every run, with line endings normalised so that the check gives the same result on Windows and Linux. Each file has 500 questions. FEVER takes part in every measurement on the pipeline (invariants, cost, trace), and its answers are scored by exact match on the verdict label. Measures that test whether a gold answer string occurs in a passage, namely coverage, ordering and the support check, are computed on the questions with a span answer: all 500 questions of TriviaQA and NQ, 465 of HotpotQA and 468 of 2WikiMultihopQA.
+
+\subsubsection{Systems compared}\label{sec:3.4.2}
+
+The baseline denotes the behaviour of its public implementation. It is reproduced inside the harness of MADKE-X by a switch that restores the findings of Table~\ref{tab:2}: the pool of ten and five passages without de-duplication or reordering, the original selection parser, the literal verdict test, the swapped summariser arguments and error texts that are carried into the debate. Running both systems from one harness keeps the prompts, the sampling parameters, the checkpointing and the scoring identical. The re-run differs from the public implementation in one respect: all 500 questions are processed and not 441 (finding C2), so that both systems answer the same questions. The framework denotes the full method of Section~\ref{sec:3.2}, with citations and verification enabled. Its components can be switched on and off one at a time.
+
+\subsubsection{Measures}\label{sec:3.4.3}
+
+\textbf{Invariants.} For RQ1, every MADKE-X record is checked against eight invariants that follow from the method description, and every dataset against three more (Supplementary Table S4). The interface properties of both systems are measured as rates: how often the question slot of the summariser prompt holds the question, how often the passages delivered to an agent are the passages its reply selects, and how often a debate ends in the first round whose judge reply states agreement.
+
+\textbf{Ordering.} For RQ2, let $h_q$ be the 1-based position of the first passage in a listing whose normalised text contains a normalised gold answer of $q$ as whole words. Coverage at $k$ and the mean reciprocal rank are 
+\begin{equation}
+\mathrm{cov@}k = \frac{1}{|Q|}\sum_{q\in Q}\mathbf{1}\big[h_q\le k\big],
+\qquad
+\mathrm{MRR} = \frac{1}{|Q|}\sum_{q\in Q}\frac{\mathbf{1}[h_q \text{ exists}]}{h_q},
+\label{eq:cov}
+\end{equation}
+reported for $k\in\{1,3,5\}$. Five orderings are compared: the order of the baseline (ten Wikipedia passages, then five Google passages), an interleaved order that alternates the two sources by rank, BM25 alone, RRF, and a random order. For the random order the exact expectation is used. If a pool has $n$ passages of which $a$ are answer-bearing, a uniformly random order gives 
+\begin{equation}
+\Pr[h\le k] = 1-\binom{n-a}{k}\Big/\binom{n}{k},
+\qquad
+\mathbb{E}\big[1/h\big] = \sum_{j=1}^{n-a+1}\frac{1}{j}\,\binom{n-j}{a-1}\Big/\binom{n}{a},
+\label{eq:random}
+\end{equation}
+and the two terms are averaged over the questions. The random order is a useful yardstick: an ordering that falls below it places answer-bearing passages later than chance would.
+
+\textbf{Cost.} For RQ3, the evidence listing of a selection call and the input of a whole question are measured in tokens of the cl100k\_base tokenizer. Pool construction is timed in milliseconds per question (best of three passes), and memory is the allocation peak while the pools of all 500 questions are held.
+
+\textbf{Scoring and debate statistics.} The answers of the scripted agents exercise the scoring code. EM and F1 follow Equation~\ref{eq:emf1}, Cons and Co2 follow Equation~\ref{eq:cons} and the support rate follows Equation~\ref{eq:sr}. These values test the code and do not measure accuracy. The GPT-4 correctness score of the original evaluation is not used. It needs a paid model, and its agreement with human judgement would itself have to be validated \citep{zheng2023judge}.
+
+\subsubsection{Statistical analysis}\label{sec:3.4.4}
+
+Both systems are evaluated on the same questions, so all comparisons are paired. For a binary outcome such as exact match or cov@3, the exact McNemar test compares the number $b$ of questions that are correct only under the first system with the number $c$ that are correct only under the second: 
+\begin{equation}
+p = \min\Big(1,\; 2\sum_{i=0}^{\min(b,c)}\binom{b+c}{i}\,2^{-(b+c)}\Big).
+\label{eq:mcnemar}
+\end{equation}
+
+Confidence intervals are percentile intervals from 1,000 bootstrap resamples of the questions with a fixed seed. When one hypothesis is tested on several datasets, the Holm procedure controls the family-wise error rate.
+
+\subsubsection{Scripted agents}\label{sec:3.4.5}
+
+The experiments replace the language model by deterministic scripted agents. A scripted agent plays every role of the debate with lexical rules, and each of its replies is a function of the prompt and a fixed seed. The baseline and MADKE-X thus receive the same reply to the same prompt, and a difference in their behaviour is caused by the code.
+
+The replies vary in format in a controlled way. A selection reply names the up to three passages that share most words with the question, in one of five formats: separate brackets (55\% of the replies), the same with the first passage also named in a preceding sentence (15\%), two further passages discussed before the selection (12\%), an identifier outside the pool appended (10\%), and one bracket with a comma-separated list (8\%). If no passage shares a content word with the question, the reply mentions the first passage as unrelated and ends with the not-found marker in one of four spellings. The scripted agent also reports the selection it means to make, which gives the two parsers a reference to be measured against. A scripted debater proposes a capitalised phrase or a number from the passages it was handed, takes its second-best candidate in 30\% of the cases so that the agents sometimes disagree, and takes over the answer of the other agent when that answer occurs in its own passages. For FEVER it derives a label from the word overlap between the claim and the passages. The scripted judge repeats the answers and states agreement exactly when they are equal after normalisation; it writes the verdict as [Yes] or [No] (60\%), in quotes (15\%), in lower case (15\%) or with a full stop inside the bracket (10\%). The scripted summariser returns the majority answer and cites up to two listed passages that contain it. When no listed passage contains the answer, it cites the first listed passage in half of the cases and writes \{E-none\} in the other half. The scripted verifier confirms an answer of the debate that a listed passage contains and cites that passage; otherwise it abstains or proposes a candidate from the listed passages. Scripted agents test formats and control flow. They do not reason, and their answers measure neither system. The format shares above are set by the scripts, so the rates reported for them in Section~\ref{sec:4} state how each parser copes with these formats and are not estimates of how often a language model writes them. The same counters can be computed from the records of a run with a language model, where they would describe that model.
+
+\subsubsection{Environment}\label{sec:3.4.6}
+
+The debate loop, the parsers, the governor and the statistics use only the Python standard library. Tokens are counted with the tiktoken library and figures are drawn with Matplotlib. The experiments ran with Python 3.12.10 under Windows 11 on a laptop with an Intel Core i5-8350U processor (four cores, 1.70 GHz) and 16 GB of memory, without a GPU, a language model or a search API. The complete run over the 2,500 questions, for both systems and including the fault-injection and stress experiments, takes about 180 s. The results reported here were produced by version 1.2.0 of the code. Every record stores the version that wrote it, and a run does not resume checkpoints of another version.
+
+\section{Results}\label{sec:4}
+
+Sections~\ref{sec:4.5} to~\ref{sec:4.7} measure the data and the code directly and involve no agent. The other subsections use the scripted agents of Section~\ref{sec:3.4.5}; they report the behaviour of the two pipelines and say nothing about the quality of a model.
+
+\subsection{Data integrity and invariants}\label{sec:4.1}
+
+The five shipped files were opened read-only throughout. Their SHA-256 digests were recorded before the first experiment, matched at the start of every run and matched again after the last one. The manifest of every MADKE-X record stores the digest of every passage in the pool, and rebuilding the pools from the raw files reproduced every manifest.
+
+All 20,015 invariant checks on the MADKE-X records passed, 4,003 on each dataset (Supplementary Table S4). The scripted agents also produce answers, which exercises the scoring code. The exact-match values that result, for example 15.0\% for the baseline and 16.2\% for MADKE-X on TriviaQA, say nothing about accuracy with a language model. The paired differences are not significant on any dataset ($p\ge 0.30$), and they are not interpreted.
+
+\subsection{Interface behaviour (RQ1)}\label{sec:4.2}
+
+Table~\ref{tab:3} shows the parsers of the baseline and of MADKE-X on fixed replies. The outcome is deterministic, so this table holds for any model that writes these formats.
+
+\begin{table}[H]
+\caption{Behaviour of the baseline parsers and of the MADKE-X parsers on fixed reply formats. The outcome is deterministic and does not depend on a model. Identifiers are listed in the order in which the passages are delivered. \textbf{(A)} Evidence selection (pool of ten passages, at most three delivered). \textbf{(B)} Judge verdict.}
+\label{tab:3}
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.7cm}@{}}
+\multicolumn{5}{@{}l}{\textbf{(A)} Evidence selection}\\
+\toprule
+Reply format & Selection reply & Baseline delivers & MADKE-X delivers & MADKE-X records\\
+\midrule
+Separate brackets & \texttt{[2], [0] and [7]} & 7, 0, 2 & 2, 0, 7 & --\\
+List in one bracket & \texttt{[2, 0, 7]} & none & 2, 0, 7 & --\\
+Repeated identifier & \texttt{[2] is the key passage. Selection: [2] [0] [7]} & 7, 0, 2 & 2, 0, 7 & --\\
+Passages discussed first, selection last & \texttt{[1] and [5] are off topic. Helpful: [2] [0] [7]} & 7, 0, 2 & 2, 0, 7 & dropped 1, 5\\
+More than three listed & \texttt{[2] [0] [7] [1] [5]} & 5, 1, 7 & 7, 1, 5 & dropped 2, 0\\
+Identifier outside the pool & \texttt{[2] [0] [12]} & 0, 2 & 2, 0 & out of range 12\\
+Lower-case not-found marker & \texttt{[3] is unrelated. [no found]} & 3 & none (not found) & ignored 3\\
+\bottomrule
+\end{tabular}
+
+\vspace{0.6em}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.7cm}@{}}
+\multicolumn{5}{@{}l}{\textbf{(B)} Judge verdict}\\
+\toprule
+Reply format & Judge reply & Stated & Baseline & MADKE-X\\
+\midrule
+Plain & \texttt{[Yes]} & yes & yes & yes\\
+Quoted & \texttt{["Yes"]} & yes & no & yes\\
+Lower case & \texttt{[yes]} & yes & no & yes\\
+Trailing punctuation & \texttt{[Yes.]} & yes & no & yes\\
+Answers echoed before the verdict & \texttt{Agent 0: [Yes]. Agent 1: [No]. Inconsistent: [No]} & no & yes & no\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The selection replies of part (A) fall into three groups. The first group consists of replies in which every bracket holds one number. Both parsers deliver the same passages for them, the baseline in reverse order. A reply that discusses two passages before it selects three belongs to this group: both parsers keep the three that come last, and MADKE-X records the other two as dropped. So does a reply that lists five passages although three were asked for. Both parsers keep the last three. Which three ought to be kept in that case is a matter of convention, and the record of the dropped identifiers at least makes the event visible. The second group is the list in one bracket, which the baseline cannot read. The third is the not-found marker in lower case: the baseline does not recognise it and delivers a passage that the agent mentioned only to say that it does not fit. In part (B) the baseline reads agreement from the plain form alone, and it reads agreement into a reply that repeats an agent answer [Yes] before the verdict [No].
+
+Table~\ref{tab:4} and Figure~\ref{fig:2}A give the corresponding rates under scripted agents. The summariser prompt of the baseline holds the question in the question slot for 0 of 2,500 questions, that of MADKE-X for all of them. The baseline delivers the selected passages for 92.3\% of its 11,324 selection replies. The other 877 replies are lists in one bracket, and the debaters that wrote them answered that round without evidence. The written order is kept only for the 18 replies that name a single passage. This is the least important of the differences, because it changes nothing but the sequence in which a debater reads its passages. The framework delivers the selected passages in the written order for all 7,992 replies of its runs, and it also records what it does not deliver: 935 replies with identifiers beyond the cap and 785 with identifiers outside the pool. The two systems make different numbers of selections because MADKE-X ends its debates earlier.
+
+\begin{figure}[H]
+\begin{center}
+\includegraphics[width=\linewidth]{Figure 2.jpg}
+\end{center}
+\caption{Interface behaviour under scripted agents. \textbf{(A)} Share of cases in which each property holds, pooled over the five datasets; the numbers are the values of the baseline. \textbf{(B)} Consistency ratio of the same debates: as stated in the judge replies, as counted by the evaluation formula of the baseline, and as computed by MADKE-X.}\label{fig:2}
+\end{figure}
+
+\begin{table}[H]
+\caption{Interface properties under scripted agents (500 questions per dataset; percent). \emph{Summariser prompt correct}: questions whose summariser prompt holds the question in the question slot. \emph{Same passages delivered}: selection replies for which the delivered passages are the ones the reply selects, as a set and (\emph{written order}) as an ordered list. \emph{Stopped at round of agreement}: debates that end in the first round whose judge reply states agreement, or in the last round. Base is the baseline re-run without changes; M-X denotes MADKE-X.}
+\label{tab:4}
+\centering
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Summariser prompt} & \multicolumn{2}{c}{Same passages} & \multicolumn{2}{c}{Same passages,} & \multicolumn{2}{c}{Stopped at round}\\
+ & \multicolumn{2}{c}{correct} & \multicolumn{2}{c}{delivered} & \multicolumn{2}{c}{written order} & \multicolumn{2}{c}{of agreement}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+Dataset & Base & M-X & Base & M-X & Base & M-X & Base & M-X\\
+\midrule
+TriviaQA & 0.0 & 100.0 & 91.8 & 100.0 & 0.2 & 100.0 & 66.2 & 100.0\\
+NQ & 0.0 & 100.0 & 92.6 & 100.0 & 0.0 & 100.0 & 64.8 & 100.0\\
+HotpotQA & 0.0 & 100.0 & 92.2 & 100.0 & 0.3 & 100.0 & 66.8 & 100.0\\
+2WikiMQA & 0.0 & 100.0 & 91.7 & 100.0 & 0.3 & 100.0 & 71.4 & 100.0\\
+FEVER & 0.0 & 100.0 & 93.1 & 100.0 & 0.0 & 100.0 & 61.8 & 100.0\\
+\midrule
+All five & 0.0 & 100.0 & 92.3 & 100.0 & 0.2 & 100.0 & 66.2 & 100.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Of the debates of the baseline, 66.2\% end in the round in which the judge first states agreement. The other 845 run on, because 1,348 of the 3,181 judge replies that state agreement (42.4\%) are written with quotes, in lower case or with a full stop. All debates of MADKE-X end in the round of agreement or, without agreement, in the last round. The opposite error needs an agent whose answer is the word ``Yes''. It did not occur in the re-run of the baseline. In the runs of MADKE-X, 5 judge replies repeat such an answer next to a negative verdict, and the test of the baseline would have taken each of them for agreement.
+
+\subsection{Debate statistics (RQ1)}\label{sec:4.3}
+
+Table~\ref{tab:5} and Figure~\ref{fig:2}B separate two losses in the consistency ratio of the baseline. The reference value is the share of debates in which a judge reply states agreement. Over the five datasets it is 89.4\% in the re-run of the baseline. The verdicts that the baseline recognised give 73.3\%: the difference is the agreement that the literal test missed (finding C4). The evaluation formula of the baseline then reports 54.6\%, because it cannot count an agreement of the last round (finding C5). On the single datasets the formula reports 25.0 to 40.0 points less than the judge replies state.
+
+\begin{table}[H]
+\caption{Debate statistics under scripted agents (500 questions per dataset). \emph{Judge replies}: agreement as stated in the judge replies, read with the verdict parser of Equation~\ref{eq:verdict}; this is the reference value. \emph{Stored verdicts}: Equation~\ref{eq:cons} applied to the verdicts that steered the debate. \emph{Baseline formula}: the computation of the baseline evaluation script. Correctness in Co2 is exact match; the scripted answers are not model answers, so the level of Co2 carries no meaning and only the differences between the three columns are of interest.}
+\label{tab:5}
+\centering
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+ & & \multicolumn{3}{c}{Cons (\%)} & \multicolumn{3}{c}{Co2 (\%)}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+ & & judge & stored & baseline & judge & stored & baseline\\
+Dataset & System & replies & verdicts & formula & replies & verdicts & formula\\
+\midrule
+TriviaQA & Base & 91.6 & 76.2 & 54.8 & 14.6 & 12.0 & 10.0\\
+ & MADKE-X & 95.2 & 95.2 & 93.6 & 16.2 & 16.2 & 15.8\\
+NQ & Base & 90.8 & 73.6 & 50.8 & 7.2 & 6.0 & 4.0\\
+ & MADKE-X & 94.0 & 94.0 & 91.8 & 8.0 & 8.0 & 7.8\\
+HotpotQA & Base & 85.0 & 67.0 & 48.6 & 3.6 & 3.0 & 2.4\\
+ & MADKE-X & 97.2 & 97.2 & 96.2 & 3.8 & 3.8 & 3.8\\
+2WikiMQA & Base & 81.8 & 68.4 & 45.8 & 0.0 & 0.0 & 0.0\\
+ & MADKE-X & 95.4 & 95.4 & 93.6 & 0.0 & 0.0 & 0.0\\
+FEVER & Base & 98.0 & 81.4 & 73.0 & 33.2 & 28.6 & 25.2\\
+ & MADKE-X & 97.6 & 97.6 & 96.6 & 33.4 & 33.4 & 33.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For MADKE-X the first two columns agree on every dataset, as invariant D2 requires, and the formula of the baseline would lose only 1.0 to 2.2 points, since few debates of MADKE-X reach the last round at all. Co2 shows the same pattern at a lower level. The level itself carries no meaning here, because the answers come from scripts. Nor do the differences between the two systems in the first column: the two systems hold different debates over different pools.
+
+\subsection{Failure handling (RQ1)}\label{sec:4.4}
+
+Table~\ref{tab:6} reports the fault-injection experiment on the first 100 questions of every dataset, in which each scripted call fails with a probability of 2\%. The baseline marks no question as failed. It scores 100 of the 500 questions although at least one of their calls failed, 18 to 24 per dataset; in these debates an error message took the place of a selection, an answer, a verdict or the summary. The framework stops a question at its first failed call and marks it as failed. This happened for 68 questions, 9 to 16 per dataset, and the scores were computed from the questions that remained. The baseline meets more failures than MADKE-X because it makes more calls per question and keeps calling after a failure. With a failure rate of zero both systems complete every question.
+
+\begin{table}[H]
+\caption{Fault injection: every scripted call fails with probability 2\%. The baseline passes the error text on as a reply and scores the question; MADKE-X marks the question as failed and excludes it from the scores.}
+\label{tab:6}
+\centering
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+ & & \multicolumn{2}{c}{Base} & \multicolumn{3}{c}{MADKE-X}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-7}
+ & & marked & scored although & marked & completed & scored although\\
+Dataset & Questions & failed & a call failed & failed & and scored & a call failed\\
+\midrule
+TriviaQA & 100 & 0 & 18 & 15 & 85 & 0\\
+NQ & 100 & 0 & 19 & 16 & 84 & 0\\
+HotpotQA & 100 & 0 & 19 & 16 & 84 & 0\\
+2WikiMQA & 100 & 0 & 24 & 12 & 88 & 0\\
+FEVER & 100 & 0 & 20 & 9 & 91 & 0\\
+\midrule
+All five & 500 & 0 & 100 & 68 & 432 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evidence ordering (RQ2)}\label{sec:4.5}
+
+Table~\ref{tab:7} and Figure~\ref{fig:3} report how early an answer-bearing passage appears under each ordering, and Table~\ref{tab:8} gives the paired test of the RRF order against the order of the baseline. FEVER and the questions with a yes or no answer are not included, for the reason given in Section~\ref{sec:3.1.2}.
+
+\begin{figure}[H]
+\begin{center}
+\includegraphics[width=\linewidth]{Figure 3.jpg}
+\end{center}
+\caption{Questions with an answer-bearing passage among the first three passages of the listing, under the order of the baseline and under the RRF order of MADKE-X. The vertical mark is the expectation under a random order of the MADKE-X pool; the number is the gain in percentage points.}\label{fig:3}
+\end{figure}
+
+\begin{table}[H]
+\caption{Position of the first answer-bearing passage under five orderings (cov@$k$ in percent of the questions with a span answer; best value per dataset in bold). \emph{Baseline order}: ten Wikipedia passages followed by five Google passages. The other orderings rearrange the MADKE-X pool; \emph{Random} is the exact expectation over all orders of that pool.}
+\label{tab:7}
+\centering
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Dataset & Ordering & cov@1 & cov@3 & cov@5 & MRR\\
+\midrule
+TriviaQA & Baseline order & 39.2 & 52.0 & 57.0 & 0.486\\
+($n=500$) & Interleaved & 39.2 & 72.6 & 78.8 & 0.574\\
+ & BM25 only & 54.8 & 75.8 & \textbf{80.2} & 0.657\\
+ & RRF (MADKE-X) & \textbf{56.4} & \textbf{76.0} & 79.2 & \textbf{0.666}\\
+ & Random (expected) & 39.3 & 66.5 & 76.1 & 0.545\\
+\midrule
+NQ & Baseline order & \textbf{47.2} & 60.4 & 67.6 & 0.565\\
+($n=500$) & Interleaved & \textbf{47.2} & \textbf{69.4} & \textbf{76.2} & \textbf{0.600}\\
+ & BM25 only & 35.4 & 63.2 & 73.8 & 0.512\\
+ & RRF (MADKE-X) & 45.0 & 66.4 & 75.4 & 0.578\\
+ & Random (expected) & 30.1 & 57.3 & 69.7 & 0.467\\
+\midrule
+HotpotQA & Baseline order & 16.1 & 21.7 & 24.9 & 0.219\\
+($n=465$) & Interleaved & 16.1 & 34.6 & 40.2 & 0.275\\
+ & BM25 only & 22.6 & 39.4 & 45.2 & 0.318\\
+ & RRF (MADKE-X) & \textbf{27.5} & \textbf{41.5} & \textbf{45.8} & \textbf{0.348}\\
+ & Random (expected) & 13.4 & 28.7 & 37.2 & 0.234\\
+\midrule
+2WikiMQA & Baseline order & 6.4 & 11.8 & 15.2 & 0.119\\
+($n=468$) & Interleaved & 6.4 & 22.0 & 29.1 & 0.167\\
+ & BM25 only & \textbf{18.8} & \textbf{26.5} & 32.1 & \textbf{0.242}\\
+ & RRF (MADKE-X) & 16.2 & 26.3 & \textbf{32.3} & 0.228\\
+ & Random (expected) & 7.2 & 17.9 & 25.8 & 0.152\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\caption{Paired comparison of the RRF order with the baseline order on cov@3. \emph{RRF only} and \emph{Baseline only} count the questions that have an answer-bearing passage among the first three under one ordering but not the other.}
+\label{tab:8}
+\centering
+\small
+\begin{tabular}{lrrrrcll}
+\toprule
+ & & RRF & Baseline & Gain & 95\% bootstrap & Exact & Holm-adjusted\\
+Dataset & $n$ & only & only & (points) & interval & McNemar $p$ & $p$\\
+\midrule
+TriviaQA & 500 & 130 & 10 & $+24.0$ & [19.8, 28.4] & $8.9\times10^{-28}$ & $3.6\times10^{-27}$\\
+NQ & 500 & 75 & 45 & $+6.0$ & [1.6, 10.4] & 0.008 & 0.008\\
+HotpotQA & 465 & 100 & 8 & $+19.8$ & [16.1, 23.9] & $2.4\times10^{-21}$ & $7.1\times10^{-21}$\\
+2WikiMQA & 468 & 84 & 16 & $+14.5$ & [10.5, 18.6] & $2.6\times10^{-12}$ & $5.2\times10^{-12}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The baseline lists all Wikipedia passages before any Google passage, whatever the question. On TriviaQA, HotpotQA and 2WikiMultihopQA this order is worse than a random order of the pool at $k=3$: an answer-bearing passage is among the first three for 52.0\%, 21.7\% and 11.8\% of the questions, against random expectations of 66.5\%, 28.7\% and 17.9\%. The cause is the position of the Google snippets. They are short, they often contain the answer string, and they come last. The interleaved order does nothing but alternate the two sources, and it already lifts cov@3 to 72.6\%, 34.6\% and 22.0\% on these datasets. NQ is the exception: its Wikipedia order beats the random expectation (60.4\% against 57.3\%), so the dense retriever serves this dataset well.
+
+BM25 alone and RRF are both better than the order of the baseline at $k=3$ on all four datasets, and RRF is above the random expectation on all four. RRF reaches a cov@3 of 76.0\%, 66.4\%, 41.5\% and 26.3\%, which are gains of 24.0, 6.0, 19.8 and 14.5 points. All four gains are significant under the exact McNemar test, also after Holm correction (largest adjusted $p=0.008$; Table~\ref{tab:8}). The mean reciprocal rank moves the same way, for instance from 0.486 to 0.666 on TriviaQA and from 0.219 to 0.348 on HotpotQA.
+
+RRF is not the best ordering in every cell of Table~\ref{tab:7}. On NQ the interleaved order is ahead at $k=3$ and $k=5$, and BM25 alone is slightly ahead in a few cells on TriviaQA and 2WikiMultihopQA. What distinguishes RRF is that it is never far behind. Over the twelve coverage cells of the table it trails the best ordering by at most 3.0 points, whereas BM25 alone trails by up to 11.8 points, the interleaved order by up to 17.2 and the order of the baseline by up to 24.0. The weak cell of BM25 is the first position on NQ. The Wikipedia order has an answer-bearing passage there for 47.2\% of the questions, BM25 alone for 35.4\% and RRF for 45.0\%. Fusing the source rank with the lexical rank guards against the questions whose terms are a poor guide and keeps the gains where the original order is uninformative.
+
+The order of the baseline is a weak reference, since a random order beats it on three datasets. The RRF order was therefore also tested against the interleaved order and against BM25 alone on the same pool (Supplementary Table S5). Against the interleaved order, RRF is ahead by 3.4 points on TriviaQA, 6.9 on HotpotQA and 4.3 on 2WikiMultihopQA, each significant after Holm correction, and behind by 3.0 points on NQ, which is not significant (adjusted $p=0.110$). Against BM25 alone, RRF is ahead by 3.2 points on NQ (adjusted $p=0.036$), and the other three differences are within 2.2 points and not significant. RRF is thus significantly better than each simple ordering on at least one dataset and significantly worse than neither on any.
+
+\subsection{Pool size, coverage and cost (RQ2, RQ3)}\label{sec:4.6}
+
+The gains in ordering are not free in coverage. Table~\ref{tab:9} and Figure~\ref{fig:4}B show that the step from the default pool of the baseline to the specified pool lowers the share of questions with any answer-bearing passage by 0.8 points on TriviaQA, 3.0 on NQ, 3.4 on HotpotQA and 3.2 on 2WikiMultihopQA. The questions that are lost have their only answer-bearing passage among the Wikipedia passages ranked sixth to tenth. De-duplication removes 7 to 16 passages per dataset, 60 in all, and does not change coverage.
+
+\begin{figure}[H]
+\begin{center}
+\includegraphics[width=\linewidth]{Figure 4.jpg}
+\end{center}
+\caption{The benefit and the price of the specified pool. \textbf{(A)} Tokens of the evidence listing of one selection call, with the reduction in percent. \textbf{(B)} Share of questions for which the pool contains an answer-bearing passage, with the loss in percentage points.}\label{fig:4}
+\end{figure}
+
+\begin{table}[H]
+\caption{Evidence pool of the baseline (ten Wikipedia and five Google passages) and of MADKE-X (five and five, de-duplicated) on the shipped files; means over 500 questions. \emph{Listing tokens}: size of the evidence listing of one selection call (cl100k\_base tokenizer). \emph{Coverage}: share of the questions with a span answer whose pool holds an answer-bearing passage; it is not defined for the verdict labels of FEVER. M-X denotes MADKE-X.}
+\label{tab:9}
+\centering
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Passages} & \multicolumn{3}{c}{Listing tokens} & \multicolumn{2}{c}{Coverage (\%)} & Duplicates\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}\cmidrule(lr){7-8}
+Dataset & Base & M-X & Base & M-X & $-$\% & Base & M-X & removed\\
+\midrule
+TriviaQA & 14.54 & 9.52 & 1,671 & 923 & 44.8 & 83.8 & 83.0 & 12\\
+NQ & 14.99 & 9.97 & 1,669 & 930 & 44.3 & 86.6 & 83.6 & 12\\
+HotpotQA & 14.93 & 9.90 & 1,713 & 951 & 44.5 & 51.6 & 48.2 & 13\\
+2WikiMQA & 14.79 & 9.76 & 1,761 & 977 & 44.5 & 41.2 & 38.0 & 16\\
+FEVER & 14.98 & 9.97 & 1,685 & 935 & 44.5 & n/a & n/a & 7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the cost side (Table~\ref{tab:9}, Figure~\ref{fig:4}A), the specified pool shortens the evidence listing of a selection call from about 1,700 tokens to between 923 and 977 tokens, a reduction of 44.3 to 44.8\% (44.5\% on average over the five datasets). Nearly all of it comes from the size of the pool; de-duplication alone shortens the listing by at most 0.5\%. The saving is relative to the default of the baseline. A user who already runs the baseline with five Wikipedia passages gains almost nothing in tokens from the framework.
+
+Building a pool takes 0.64 to 0.78 ms per question, against about a microsecond for slicing two lists, and the reference statistics of a file are built in 180 to 197 ms. The pools of the 500 questions of a dataset occupy 2.2 to 2.3 MB with their manifests; the sliced lists of the baseline only reference the loaded data and occupy 0.08 MB. Next to a model call that takes seconds, these costs do not matter.
+
+The debates of the two systems also differ in length. Under scripted agents the baseline needed 2.26 rounds and 12.3 model calls per question on average, MADKE-X 1.60 rounds and 9.0 calls, and the input of a question, counted over the system and user messages of all its calls, fell from 12,420 to 6,642 tokens (46.5\% less). Two causes act together, the shorter listing and the earlier stop. Their shares depend on how the scripted judge words its verdicts, so they do not carry over to a language model.
+
+\subsection{Sensitivity of the governor (RQ2)}\label{sec:4.7}
+
+Equation~\ref{eq:rrf} has two fixed settings, the constant $\kappa$ and the equal weight of the two ranks, and Equation~\ref{eq:pool} fixes the candidates. All three were set before any measurement and without the gold answers in view. The full analysis is given in the Supplementary Material (Supplementary Tables S6 and S7); its outcome is summarised here. The weight is written as $\lambda$ in $S_\lambda(q,e)=2(1-\lambda)/(\kappa+\rho(e))+2\lambda/(\kappa+\beta(e))$, which is Equation~\ref{eq:rrf} for $\lambda=0.5$.
+
+The constant matters only when it is small. A pool holds at most ten passages, so both ranks lie between 1 and 10, and with $\kappa=60$ each term of Equation~\ref{eq:rrf} varies only between 1/61 and 1/70. Over so narrow a range the reciprocal is nearly linear in the rank, and the fused order is in effect the order of the rank sum $\rho(e)+\beta(e)$. For every $\kappa$ from 30 to 1,000 the first three passages are the same set for all 1,933 questions with a span answer. They differ for 31 questions at $\kappa=10$, for 338 at $\kappa=5$ and for 1,213 at $\kappa=1$, and even then cov@3 moves by at most 4.0 points. No value of $\kappa$ is best on all four datasets.
+
+The weight gives the same picture. A weight of 0.25 is ahead of the equal weight by 1.4 points on TriviaQA and by 3.2 on NQ, and behind it by 3.9 points on HotpotQA and by 0.9 on 2WikiMultihopQA. The two single-hop datasets favour more weight on the retrieval order, and the two multi-hop datasets do not. A weight taken from this analysis would be chosen with the gold answers of the test questions, and it would be a different one for each dataset. The equal weight is kept for that reason and is not claimed to be optimal.
+
+Ranking all ten Wikipedia and five Google passages of the baseline by Equation~\ref{eq:rrf} after de-duplication and listing the first ten does not simply return the coverage that the specified pool gives up. Coverage rises by 0.8 points on NQ, 1.5 on HotpotQA and 1.7 on 2WikiMultihopQA, and it falls by 1.0 points on TriviaQA. None of the four differences is significant after Holm correction (smallest unadjusted $p=0.021$, adjusted 0.086), cov@3 changes by at most 1.1 points, and part of the saving in listing length is lost (Supplementary Table S7). The framework keeps the specified pool, and $w$ and $g$ stay parameters of Equation~\ref{eq:pool}.
+
+\subsection{Trace, citations and verification (RQ3)}\label{sec:4.8}
+
+Over the 2,500 scripted debates of MADKE-X, the identifiers stored in the trace satisfied the bounds and the cap in every selection (invariant I3), all 3,270 citations pointed to a passage of the pool that an agent had selected, and the stored support status was reproduced from the trace for every record (invariant I5). For FEVER, and for the 2 questions of the other datasets that were answered with ``yes'' or ``no'', the status is not applicable. When the scripted summariser cites the passages that contain its answer, at least 99.6\% of the applicable answers are supported at the end on each dataset. The verification step was triggered 13 times in these runs; 5 second answers were adopted, and the scripted verifier abstained 8 times.
+
+A summariser that cites well leaves the verification step little to do, so a stress test was run with a careless one (Table~\ref{tab:10}, Figure~\ref{fig:5}). This scripted summariser always cites the first listed passage. Its first answer is supported for only 61.8 to 74.4\% of the questions, and the verification step is called 641 times. In 628 of these calls the second reply keeps the answer and cites a passage that contains it. In 5 calls it gives a different answer that a listed passage supports, and in 8 it abstains, in which case the first answer stays. No second reply was itself unsupported, and no answer that was supported at first was touched. The support rate ends at 99.6\% or higher on every dataset, at a cost of at most one call per question. These counts come from scripts. They show that the step behaves as Equation~\ref{eq:verify} specifies and say nothing about how often a real model will be helped.
+
+\begin{figure}[H]
+\begin{center}
+\includegraphics[width=\linewidth]{Figure 5.jpg}
+\end{center}
+\caption{Stress test of the bounded verification step with a scripted summariser that always cites the first listed passage: share of answers supported by a cited passage before and after the step. The numbers are the values before the step.}\label{fig:5}
+\end{figure}
+
+\begin{table}[H]
+\caption{Stress test of the bounded verification step: a scripted summariser that always cites the first listed passage, whether or not it contains the answer (500 questions per dataset). \emph{Applicable}: completed questions whose final answer is not a verdict.}
+\label{tab:10}
+\centering
+\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & & Supported & Verifi- & \multicolumn{3}{c}{Outcome of the call} & Supported & Supported\\
+\cmidrule(lr){5-7}
+ & Appli- & at first & cation & adopted, & adopted, & & at the end & answers\\
+Dataset & cable & (\%) & calls & same answer & new answer & abstained & (\%) & changed\\
+\midrule
+TriviaQA & 499 & 70.3 & 148 & 144 & 2 & 2 & 99.6 & 0\\
+NQ & 500 & 61.8 & 191 & 188 & 1 & 2 & 99.6 & 0\\
+HotpotQA & 500 & 74.4 & 128 & 126 & 0 & 2 & 99.6 & 0\\
+2WikiMQA & 499 & 65.1 & 174 & 170 & 2 & 2 & 99.6 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Summary of the results}\label{sec:4.9}
+
+RQ1 is answered positively. Under identical scripted agents MADKE-X meets every invariant, gives the summariser a correct prompt, delivers the selected passages in every case and ends every debate in the round of agreement, and its debate statistics equal the direct count. The baseline fails each of these properties for a measurable share of the cases, and it scores questions whose calls failed. RQ2 is answered positively with a qualification. The RRF order lists answer-bearing passages earlier on all four question-answering datasets, with paired significance, and the smaller pool that the baseline specifies costs up to 3.4 points of coverage. The fused order does not depend on the constant $\kappa$ once it reaches 30, and no weight of the two ranks is best on every dataset. RQ3 is answered positively. The evidence listing shrinks by 44.5\% relative to the baseline default, pool construction takes 0.64 to 0.78 ms per question, and the reference statistics are built once per dataset in 180 to 197 ms. The trace reproduces the pipeline actions recorded for each question. These results concern evidence ordering, pipeline behaviour, and measured computational overhead; the answers produced by scripted agents are not a measure of language-model accuracy.
+
+\section{Discussion}\label{sec:5}
+
+\subsection{What the results establish}\label{sec:5.1}
+
+The offline results establish two kinds of findings. First, on the supplied benchmark files, the baseline fixed source order places answer-bearing passages among the first three positions less often than chance on three of the four extractive question-answering datasets. The label-free RRF ordering improves cov@3 on all four datasets. This is a direct property of the supplied evidence and does not depend on model behaviour. Second, under deterministic scripted replies, MADKE-X corrects the tested implementation and evaluation inconsistencies in the public baseline implementation. The frequency of these cases with real models is unknown, because models may format replies differently. These implementation findings do not establish that the published results of the baseline protocol are wrong.
+
+\subsection{Why evidence order matters}\label{sec:5.2}
+
+In the baseline, agents select at most three passages from a listing that places Wikipedia passages before Google snippets. In the supplied files, Google snippets often contain answer strings but appear later in the listing. Because language models can use long contexts unevenly \citep{liu2024lost}, earlier placement may affect which passages are selected. RRF combines the supplied retrieval rank with a question-only BM25 rank and increases cov@3 by 6.0 to 24.0 percentage points. The result concerns evidence placement and does not measure final-answer accuracy. Interleaving is a strong simple baseline and, on NQ, outperforms RRF at $k=3$. The constant of \citet{cormack2009rrf} was set for ranked lists far longer than ten; for a pool of ten it amounts to an unweighted sum of two ranks, which is the plain statement of what the governor computes.
+
+\subsection{The price of the specified pool}\label{sec:5.3}
+
+The pool that the baseline specifies makes the listing 44.5\% shorter than the default of its implementation, and it removes the only answer-bearing passage for 0.8 to 3.4\% of the questions. A faithful implementation has to follow the specification, and the pool size remains configurable through $w$ and $g$ in Equation~\ref{eq:pool}. Ranking all fifteen candidates and listing the first ten is no simple remedy: it returns part of the coverage on three datasets, loses some on TriviaQA and gives up part of the saving (Supplementary Table S7). On HotpotQA and 2WikiMultihopQA about half of the questions or fewer have an answer-bearing passage in either pool. Retrieval limits these datasets more than debate does, and iterative retrieval \citep{trivedi2023ircot} is a next step for them.
+
+\subsection{Traceability as a property of the system}\label{sec:5.4}
+
+For a question-answering system, a record of the path from retrieved evidence to the final answer is useful whether or not the answer is accurate. The framework records the evidence delivered, judge verdicts, citations, and support status, so the pipeline actions can be inspected and recomputed. Its lexical support check is deliberately limited: it tests whether the answer string occurs as whole words in a cited passage. It does not establish entailment, can reject valid paraphrases, and can accept coincidental matches. The bounded verification step inherits these limitations: it is a lexical consistency check and cannot verify a fact in full. It adopts a second answer only when that answer passes the same check and costs at most one additional model call.
+
+\subsection{Limitations}\label{sec:5.5}
+
+\textbf{Internal validity.} The comparison drives both systems with scripted replies, so differences between them are caused by the code. The scripts, however, write a chosen set of formats, and a real model may write formats that neither parser anticipates. The parsers of MADKE-X record every identifier and every verdict they cannot use, so such cases stay visible in the trace. Reading the selection from the end of the reply is a convention and can fail: a reply that states its selection first and afterwards discusses further passages in brackets is read wrongly by both parsers once it names more than three passages. The trace stores the dropped identifiers of every reply, so the frequency of such replies can be counted in any run. The baseline in this study is the logic of its public implementation reproduced inside the harness of MADKE-X and not the original scripts. The reproduction follows the public code statement by statement for each finding of Table~\ref{tab:2}, but differences in infrastructure, such as the model server, cannot be excluded. Finally, the summariser prompt of MADKE-X differs from that of the baseline in more than the request for citations: for the question-answering datasets it gives one worked example where the baseline gives three. A difference in accuracy between the two full systems could thus be assigned to a single component only through an ablation.
+
+\textbf{Construct validity.} Coverage and the support check rest on a normalised match of whole words with a gold answer. A passage that states the answer in other words is counted as not answer-bearing, and a passage that contains the answer string by coincidence is counted as answer-bearing. Tokens are counted with the cl100k\_base tokenizer and not with the tokenizer of a particular open-weight model; the relative reductions should carry over, the absolute numbers will differ. EM and F1 are standard for extractive question answering \citep{rajpurkar2016squad}, but they penalise a correct answer that is phrased differently from every gold alias. The GPT-4 score of the original evaluation was not reproduced, and Co2 with exact match is stricter than the published Co2.
+
+\textbf{External validity.} No language model takes part in this study. How often a model writes the formats that the baseline misreads, and whether the governed pipeline changes the accuracy of the answers, therefore remain open, and the answers may differ between model families. Larger pools, other retrieval sources and other numbers of agents or rounds may give different results. The medical dataset of the original evaluation is not shipped and is not covered. The BM25 statistics come from the passages of the benchmark file; in a deployed system they would come from the retrieval corpus.
+
+\textbf{Conclusion validity.} The settings of the governor were fixed before the measurements, and the sensitivity analysis of Section~\ref{sec:4.7} is reported without selecting from it. Every reported difference between orderings comes with its paired test and its confidence interval. The rates of the interface properties depend on the format shares of the scripts and must not be read as estimates for a language model.
+
+\section{Conclusion}\label{sec:6}
+
+This study introduced MADKE-X, a governed evidence-to-answer framework for retrieval-augmented multi-agent debate. It combines a failure-aware interface, an evidence governor, a decision trace with citations and lexical support checking, and a bounded verification step, and it leaves the debate protocol of the baseline unchanged.
+
+On the supplied benchmark files, RRF-based evidence ordering increases cov@3 by 6.0 to 24.0 percentage points on the four extractive question-answering datasets, with paired differences that remain significant after Holm correction. The specified 5+5 evidence pool reduces evidence-listing tokens by approximately 44.5\% relative to the baseline default, while reducing answer-bearing pool coverage by 0.8 to 3.4 percentage points. Under deterministic scripted agents, MADKE-X passes all 20,015 recorded pipeline checks and reduces mean input tokens per question by 46.5\%. The controlled tests also show that the revised interface records failed mandatory calls, handles the tested selection and verdict formats, and stores the evidence and citation trail for later inspection.
+
+These findings establish improvements in evidence ordering and controlled pipeline behaviour. They do not demonstrate an end-to-end accuracy gain with real language models, because no language model generated the reported experimental results. Model-call and token reductions measured with scripted agents should not be treated as observed live-model cost savings. The lexical support check is not a semantic entailment test, and the frequency of parser edge cases with real models remains unknown.
+
+Future work should compare the baseline and MADKE-X using the same real models, questions, prompts, retrieval data, and sampling settings, reporting answer accuracy, citation support, model-call counts, token usage, and failure rates. Further work may replace lexical support checking with semantic attribution and add iterative retrieval for questions whose initial evidence pools contain no answer-bearing passage.
+
+\section*{Data Availability Statement}
+The MADKE-X source code, scripts for the offline experiments, generated offline tables and figures, per-question offline records, and SHA-256 checksums of the benchmark files are publicly available at \url{https://github.com/7z-alidev/X-AI-Frontiers-Computing-}. The five benchmark datasets analysed in this study are distributed with the original MADKE repository \citep{madke2025code} and are used without modification.
+
+\section*{Conflict of Interest Statement}
+The authors declare that the research was conducted in the absence of any commercial or financial relationships that could be construed as a potential conflict of interest.
+
+\section*{Author Contributions}
+SMW: Conceptualization, Methodology, Software, Investigation, Formal analysis, Visualization, Writing -- original draft. MA: Conceptualization, Methodology, Validation, Investigation, Data curation, Writing -- original draft. MT: Conceptualization, Methodology, Validation, Investigation, Data curation, Writing -- original draft. MMA: Supervision, Writing -- review \& editing. MMS: Supervision, Writing -- review \& editing. All authors read and approved the submitted version and agree to be accountable for the content of the work.
+
+\section*{Funding}
+The research is funded by Multimedia University Malaysia.
+
+\section*{Supplemental Data}
+The Supplementary Material for this article (Supplementary Tables S1--S7 and Supplementary Algorithms S1--S4) is submitted as a separate file.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

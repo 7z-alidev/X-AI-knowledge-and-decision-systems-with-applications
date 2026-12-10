@@ -1,0 +1,209 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amssymb,booktabs,array,microtype}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage[hidelinks]{hyperref}
+\SetKwInOut{Input}{Input}\SetKwInOut{Output}{Output}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thealgocf}{S\arabic{algocf}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt}
+\begin{document}
+\section*{Supplementary Material}
+Equation and section numbers refer to the main article. All values in Tables S4--S7 were computed from the five benchmark files distributed with the baseline protocol (SHA-256 verified) with the baseline MADKE-X code; no language model is involved.
+
+\section*{1 Supplementary Tables}
+\begin{table}[h!]\centering\small
+\caption{Symbols used in the article.}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.28\textwidth}>{\raggedright\arraybackslash}p{0.64\textwidth}}
+\toprule Symbol & Meaning\\ \midrule
+$q$, $G_q$ & question (or claim, for FEVER) and its set of gold answers\\
+$Q$, $Q_c$ & questions evaluated; those whose status is \emph{completed}\\
+$A$, $R$, $R_q$ & number of agents (2); maximum number of rounds (3); rounds executed for $q$\\
+$C_{\max}$, $C_{\mathrm{X}}(q)$ & maximum model calls per question of the baseline; calls of MADKE-X for $q$\\
+$\mathbf{m}$; $(\mathrm{ok}, s, \epsilon, \tau)$; $T_{\max}$ & messages of a model call; its success flag, reply text, error and number of attempts; retry budget\\
+$W$, $G$; $w$, $g$ & Wikipedia and Google passage lists of $q$ in retrieval order; number of passages taken from each (5 and 5)\\
+$E=(E_0,\dots,E_{m-1})$, $m$ & ordered evidence pool and its size\\
+$E^{(0)}$, $E^{(1)}$ & concatenated candidate list; the list after de-duplication\\
+$B$, $N_B$, $n_t$, $\bar L_B$, $V_B$ & reference set of the BM25 statistics; its size; passages containing term $t$; mean passage length; vocabulary size\\
+$f(t,e)$, $k_1$, $b$ & frequency of term $t$ in passage $e$; BM25 constants (1.5 and 0.75)\\
+$\rho(e)$, $\pi(e)$, $\beta(e)$ & rank of $e$ in its source list; position in the concatenated list; BM25 rank\\
+$\kappa$, $\lambda$ & RRF constant (60); weight of the lexical rank in the sensitivity analysis (0.5 in Equation~11)\\
+$\nu(\cdot)$ & text normalisation: lower case, punctuation replaced by spaces, whitespace collapsed\\
+$\mathrm{br}(r)$, $Z(r)$, $D$, $O$ & bracket groups of a reply; integers in them; valid distinct identifiers; out-of-range identifiers\\
+$k$ & maximum number of passages delivered per selection (3)\\
+$r_i^{(r)}$, $I_i^{(r)}$, $U_q$ & selection reply of agent $i$ in round $r$; identifiers delivered to it; union over agents and rounds\\
+$v_r$, $\gamma_q$, $c_q$ & parsed verdict of round $r$; agreement indicator; exact-match indicator of the final answer\\
+$\hat y$, $C$, $C^\star$, $\mathcal{V}$ & summariser answer; cited identifiers; valid cited identifiers; set of verdict answers\\
+$\sigma$, SR & support status of an answer; support rate\\
+$h_q$, cov@$k$, MRR & position of the first answer-bearing passage; coverage at $k$; mean reciprocal rank\\
+$b$, $c$ & discordant counts of the exact McNemar test\\
+$L$, $|q|$ & mean passage length in tokens; number of question tokens\\
+$\mathbf{1}[\cdot]$ & indicator function\\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[h!]\centering\small
+\caption{Analytic cost of the baseline and MADKE-X per question (Section~3.3).}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}}
+\toprule Quantity & Baseline & MADKE-X\\ \midrule
+Model calls (worst case) & $R(2A{+}1){+}1$ (16 at $A{=}2$, $R{=}3$) & $R(2A{+}1){+}2$ (17, $+6.25\%$)\\
+Evidence listing per selection call & $10{+}5$ passages & at most $5{+}5$ passages ($-44.5\%$ tokens)\\
+Pool construction & $O(1)$ slice & $O(mL + m|q| + m\log m)$\\
+Reference statistics (once per file) & none & $O(N_B L)$ time, $O(V_B)$ memory\\
+Trace & none & $O(kAR + m)$ items\\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[h!]\centering\small
+\caption{Evaluation design of the baseline and of this study.}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.14\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.40\textwidth}}
+\toprule & Baseline (published) & This study\\ \midrule
+Datasets & TriviaQA, NQ, HotpotQA, 2WikiMQA and FEVER with 500 questions each; a medical set with 595 & The five shipped files, unaltered and SHA-256 verified, with all 500 questions each; the medical set is not shipped\\
+Compared systems & SP, CoT, SC, RAG, MAD and the baseline & The baseline, re-run from the logic of its public implementation in the harness of MADKE-X, and MADKE-X\\
+Agents & GPT-3.5-Turbo, Qwen1.5-32B-Chat, Qwen1.5-72B-Chat; GPT-4-Turbo as reference & Deterministic scripted agents; no language model\\
+Measures & F1, GPT-4 score, EM for FEVER, Cons, Co2 & Interface properties, invariants, Cons and Co2 with exact match, evidence ordering (cov@$k$, MRR), pool coverage, listing tokens, fault injection, verification stress test\\
+Setting & Two agents, at most 3 rounds, temperature 0.5, 5 Wikipedia and 5 Google passages, at most 3 passages per selection & The same; the re-run of the baseline uses its default pool of 10 and 5 passages\\
+Statistics & Point estimates & Paired exact McNemar test, bootstrap intervals (1,000 resamples), Holm correction\\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[h!]\centering\small
+\caption{Invariants checked on the MADKE-X records of all five datasets (I1--I8 once per question, D1--D3 once per dataset): 4,003 checks per dataset, 20,015 in total.}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.05\textwidth}>{\raggedright\arraybackslash}p{0.66\textwidth}rr}
+\toprule ID & Invariant & Checked & Passed\\ \midrule
+I1 & A record is either completed, with an answer and a summary, or failed, with an error and no answer. & 2,500 & 2,500\\
+I2 & The pool rebuilt from the raw file equals the manifest (indices, sources, ranks, digests); it holds at most $w+g$ passages, no duplicate, and is sorted by fused score. & 2,500 & 2,500\\
+I3 & Delivered identifiers lie in the pool, are distinct and at most $k$; dropped and out-of-range identifiers are disjoint from them. & 2,500 & 2,500\\
+I4 & One verdict per executed round; the debate ends in the first round with verdict yes, or after $R$ rounds. & 2,500 & 2,500\\
+I5 & Valid citations point into the pool and to selected passages; recomputing the support status from the trace gives the stored status. & 2,500 & 2,500\\
+I6 & At most one verification call, made only for an unsupported answer; an adopted answer is supported; otherwise answer and status are unchanged. & 2,500 & 2,500\\
+I7 & The question slot of the summariser prompt holds the question. & 2,500 & 2,500\\
+I8 & One summariser call, one judge call per round, $A$ selection and $A$ answer calls per round. & 2,500 & 2,500\\ \midrule
+D1 & Every question of the requested index range has exactly one record. & 5 & 5\\
+D2 & Cons and Co2 equal a direct count over the stored verdicts and answers. & 5 & 5\\
+D3 & EM and F1 are computed over the completed questions only. & 5 & 5\\
+\bottomrule\end{tabular}\end{table}
+\clearpage
+\begin{table}[h!]\centering\footnotesize
+\caption{Paired comparison of the RRF order with two simple orderings of the same MADKE-X pool on cov@3 (questions with a span answer). \emph{RRF only} and \emph{Other only} count the questions with an answer-bearing passage among the first three under one ordering but not the other. $p$: exact McNemar test; Holm correction over the four datasets of each comparison.}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrrrrcll}
+\toprule
+Compared & & & \multicolumn{2}{c}{cov@3 (\%)} & Diff. & RRF & Other & 95\% bootstrap & & Holm-\\
+ordering & Dataset & $n$ & other & RRF & (points) & only & only & interval & $p$ & adjusted $p$\\ \midrule
+Interleaved & TriviaQA & 500 & 72.6 & 76.0 & $+3.4$ & 34 & 17 & [0.6, 6.4] & 0.024 & 0.048\\
+ & NQ & 500 & 69.4 & 66.4 & $-3.0$ & 31 & 46 & [-6.6, 0.4] & 0.110 & 0.110\\
+ & HotpotQA & 465 & 34.6 & 41.5 & $+6.9$ & 43 & 11 & [3.9, 10.1] & $1.4\times10^{-5}$ & $5.6\times10^{-5}$\\
+ & 2WikiMQA & 468 & 22.0 & 26.3 & $+4.3$ & 36 & 16 & [1.3, 7.3] & 0.008 & 0.023\\
+\midrule
+BM25 only & TriviaQA & 500 & 75.8 & 76.0 & $+0.2$ & 8 & 7 & [-1.4, 1.8] & 1.000 & 1.000\\
+ & NQ & 500 & 63.2 & 66.4 & $+3.2$ & 25 & 9 & [0.8, 5.6] & 0.009 & 0.036\\
+ & HotpotQA & 465 & 39.4 & 41.5 & $+2.2$ & 21 & 11 & [-0.2, 4.5] & 0.110 & 0.331\\
+ & 2WikiMQA & 468 & 26.5 & 26.3 & $-0.2$ & 8 & 9 & [-1.9, 1.5] & 1.000 & 1.000\\
+\bottomrule
+\end{tabular}\end{table}
+\begin{table}[h!]\centering\small
+\caption{Sensitivity of the fused order (questions with a span answer). \textbf{(A)} cov@3 (\%) for different values of the constant $\kappa$ at equal weight; the last row counts the questions whose first three passages form a different set than at $\kappa=60$. \textbf{(B)} cov@3 (\%) and MRR for different weights $\lambda$ of the lexical rank in $S_\lambda(q,e)=2(1-\lambda)/(\kappa+\rho(e))+2\lambda/(\kappa+\beta(e))$ at $\kappa=60$; $\lambda=0$ is the retrieval rank alone (equivalent to the interleaved order), $\lambda=1$ the BM25 rank alone, $\lambda=0.5$ Equation~11.}
+\textbf{(A)} Constant $\kappa$ ($\lambda=0.5$)\\[2pt]
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.2cm}rrrrrrrr}
+\toprule Dataset & 1 & 5 & 10 & 30 & 60 & 100 & 300 & 1000\\ \midrule
+TriviaQA & 75.6 & 76.2 & 76.0 & 76.0 & 76.0 & 76.0 & 76.0 & 76.0\\
+NQ & 70.4 & 67.4 & 66.8 & 66.4 & 66.4 & 66.4 & 66.4 & 66.4\\
+HotpotQA & 40.0 & 41.5 & 41.5 & 41.5 & 41.5 & 41.5 & 41.5 & 41.5\\
+2WikiMQA & 27.6 & 26.3 & 26.5 & 26.3 & 26.3 & 26.3 & 26.3 & 26.3\\
+\midrule Top-3 set differs from $\kappa{=}60$ (questions, all four datasets) & 1213 & 338 & 31 & 0 & 0 & 0 & 0 & 0\\
+\bottomrule\end{tabular}
+
+\vspace{0.8em}
+\textbf{(B)} Weight $\lambda$ ($\kappa=60$)\\[2pt]
+\begin{tabular}{lrrrrrrrr}
+\toprule & \multicolumn{5}{c}{cov@3 (\%)} & \multicolumn{3}{c}{MRR}\\ \cmidrule(lr){2-6}\cmidrule(lr){7-9}
+Dataset & 0 & 0.25 & 0.5 & 0.75 & 1 & 0.25 & 0.5 & 0.75\\ \midrule
+TriviaQA & 72.6 & 77.4 & 76.0 & 75.8 & 75.8 & 0.675 & 0.666 & 0.658\\
+NQ & 69.4 & 69.6 & 66.4 & 63.6 & 63.2 & 0.607 & 0.578 & 0.531\\
+HotpotQA & 34.6 & 37.6 & 41.5 & 40.2 & 39.4 & 0.340 & 0.348 & 0.324\\
+2WikiMQA & 22.0 & 25.4 & 26.3 & 26.1 & 26.5 & 0.224 & 0.228 & 0.241\\
+\bottomrule\end{tabular}\end{table}
+\begin{table}[h!]\centering\footnotesize
+\caption{Specified pool (first five Wikipedia and five Google passages, de-duplicated, RRF order) against an alternative that ranks all ten Wikipedia and five Google passages of the baseline with Equation~11 after de-duplication and lists the first ten. \emph{Coverage}: questions with a span answer whose listing holds an answer-bearing passage; $p$: exact McNemar test on coverage, Holm-adjusted over the four datasets. \emph{Listing tokens}: mean tokens of the evidence listing over all 500 questions (cl100k\_base tokenizer); the last column gives the reduction of the alternative relative to the baseline (Table~9 of the article gives 44.3--44.8\% for the specified pool).}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrrllrrrrr}
+\toprule
+ & & \multicolumn{3}{c}{Coverage (\%)} & Alt. & Spec. & & Holm- & \multicolumn{2}{c}{cov@3 (\%)} & \multicolumn{2}{c}{Listing tokens} & Alt.\\
+\cmidrule(lr){3-5}\cmidrule(lr){10-11}\cmidrule(lr){12-13}
+Dataset & $n$ & spec. & alt. & diff. & only & only & $p$ & adj.\ $p$ & spec. & alt. & spec. & alt. & $-$\%\\ \midrule
+TriviaQA & 500 & 83.0 & 82.0 & $-1.0$ & 0 & 5 & 0.062 & 0.188 & 76.0 & 76.0 & 923 & 1,043 & 37.6\\
+NQ & 500 & 83.6 & 84.4 & $+0.8$ & 10 & 6 & 0.454 & 0.454 & 66.4 & 66.4 & 930 & 1,026 & 38.5\\
+HotpotQA & 465 & 48.2 & 49.7 & $+1.5$ & 9 & 2 & 0.065 & 0.188 & 41.5 & 42.6 & 951 & 1,033 & 39.7\\
+2WikiMQA & 468 & 38.0 & 39.7 & $+1.7$ & 9 & 1 & 0.021 & 0.086 & 26.3 & 26.5 & 977 & 1,091 & 38.0\\
+\bottomrule\end{tabular}\end{table}
+\clearpage
+\section*{2 Supplementary Algorithms}
+\begin{algorithm}[h!]
+\caption{ParseEvidenceIDs (Equation 5)}
+\label{alg:parse}
+\Input{reply $r$, pool size $m$, cap $k{=}3$}
+\Output{delivered identifiers, not-found flag, ignored, dropped and out-of-range identifiers}
+$Z^{\mathrm{in}} \leftarrow [\,]$, $O \leftarrow [\,]$, $f \leftarrow \textbf{false}$\;
+\ForEach{bracket group $u$ of $r$, in written order}{
+  \lIf{$u$ matches no[- ]?found (any case)}{$f \leftarrow \textbf{true}$}
+  \Else{
+    \ForEach{integer $z$ in $u$, in written order}{
+      \lIf{$0 \le z < m$}{append $z$ to $Z^{\mathrm{in}}$}
+      \lElseIf{$z \notin O$}{append $z$ to $O$}
+    }
+  }
+}
+$D \leftarrow$ the distinct elements of $Z^{\mathrm{in}}$, each at the position of its last occurrence\;
+\lIf{$f$}{\textbf{return} $([\,],\ \textbf{true},\ \text{ignored}=D,\ [\,],\ O)$}
+\textbf{return} (last $k$ elements of $D$, \textbf{false}, $[\,]$, dropped $=$ the elements before them, $O$)\;
+\end{algorithm}
+
+\begin{algorithm}[h!]
+\caption{BuildPool, the evidence governor (Equations 8--11)}
+\label{alg:pool}
+\Input{question $q$, lists $W$ (Wikipedia) and $G$ (Google), reference statistics of $B$, $w{=}5$, $g{=}5$, $\kappa{=}60$}
+\Output{ordered pool $E$ with manifest}
+$E \leftarrow W[{:}w] \,\|\, G[{:}g]$, recording source, source rank $\rho(e)$ and position $\pi(e)$\;
+remove every $e$ whose normalised text $\nu(e)$ was already seen\;
+compute $\mathrm{BM25}(q,e)$ with the statistics of $B$ and rank the passages to obtain $\beta(e)$\;
+$S(e) \leftarrow 1/(\kappa+\rho(e)) + 1/(\kappa+\beta(e))$\;
+sort $E$ by decreasing $S(e)$, ties by increasing $\pi(e)$\;
+\textbf{return} $E$ and its manifest (index, source, $\rho(e)$, SHA-256 of the text)\;
+\end{algorithm}
+
+\begin{algorithm}[h!]
+\caption{SupportCheck (Equation 13)}
+\label{alg:support}
+\Input{answer $\hat y$, cited identifiers $C$, delivered union $U_q$, pool $E$}
+\Output{status $\sigma$}
+\lIf{$q$ is a FEVER claim or $\nu(\hat y) \in \mathcal{V}$}{\textbf{return} not\_applicable}
+$C^\star \leftarrow \{c \in C : 0 \le c < m,\ c \in U_q\}$\;
+\lIf{$\nu(\hat y)$ is empty}{\textbf{return} empty\_answer}
+\lIf{$C^\star = \emptyset$}{\textbf{return} no\_citation}
+\lIf{$\nu(\hat y)$ occurs as whole words in $\nu(E_c)$ for some $c \in C^\star$}{\textbf{return} supported}
+\textbf{return} cited\_but\_answer\_not\_found\;
+\end{algorithm}
+
+\begin{algorithm}[h!]
+\caption{MADKE-X control flow}
+\label{alg:control}
+\Input{question $q$, lists $W$ and $G$, reference statistics of $B$, $A$, $R$}
+\Output{answer, status, trace}
+$E \leftarrow$ BuildPool$(q, W, G)$ (Algorithm S2)\;
+\For{$r = 1$ \KwTo $R$}{
+  \ForEach{agent $i$}{
+    $I_i^{(r)} \leftarrow$ ParseEvidenceIDs(select$(q, E, h_i)$) (Algorithm S1); $a_i^{(r)} \leftarrow$ answer$(q, E[I_i^{(r)}], h_i)$\;
+  }
+  $v_r \leftarrow \psi$(judge$(q, a_1^{(r)},\dots,a_A^{(r)})$) (Equation 6)\;
+  \lIf{a call of this round returned $\mathrm{ok}=0$}{mark $q$ failed; \textbf{break}}
+  \If{$v_r = $ yes \textbf{or} $r = R$}{
+    $s \leftarrow$ summarise(question $=q$, debate $=a^{(r)}$, evidence $=E[U_q]$) with $\{E\#\}$ citations\;
+    $\sigma \leftarrow$ SupportCheck$(s)$ (Algorithm S3)\;
+    \If{$\sigma \notin \{$supported, not\_applicable$\}$}{
+      $s' \leftarrow$ summarise with the verification instruction; adopt $s'$ iff SupportCheck$(s')=$ supported\;
+    }
+    \textbf{break}\;
+  }
+}
+\textbf{return} answer, status, trace\;
+\end{algorithm}
+\end{document}

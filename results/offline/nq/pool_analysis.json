@@ -1,0 +1,94 @@
+{
+    "n": 500,
+    "task_type": "extractive",
+    "tokenizer": "tiktoken:cl100k_base",
+    "passages": {
+        "original": 14.992,
+        "specified": 9.992,
+        "x": 9.968
+    },
+    "listing_tokens": {
+        "original": 1669.138,
+        "specified": 932.194,
+        "x": 930.098,
+        "reduction_pct": 44.27674644037821
+    },
+    "duplicates_removed": 12,
+    "questions_with_duplicates": 11,
+    "cost": {
+        "index_build_ms": 196.6762000010931,
+        "index_passages": 4996,
+        "x_build_ms_per_q": 0.6366247999976622,
+        "original_build_ms_per_q": 0.0003766000008909032,
+        "x_peak_memory_kb": 2367.6025390625,
+        "original_peak_memory_kb": 85.921875
+    },
+    "n_span": 500,
+    "n_verdict_gold": 0,
+    "coverage_pct": {
+        "original": 86.6,
+        "specified": 83.6,
+        "x": 83.6
+    },
+    "ordering": {
+        "original": {
+            "n": 500,
+            "cov@1": 0.472,
+            "cov@3": 0.604,
+            "cov@5": 0.676,
+            "mrr": 0.5654212287712288,
+            "any_hit": 0.866
+        },
+        "specified": {
+            "n": 500,
+            "cov@1": 0.472,
+            "cov@3": 0.604,
+            "cov@5": 0.676,
+            "mrr": 0.5702666666666667,
+            "any_hit": 0.836
+        },
+        "interleaved": {
+            "n": 500,
+            "cov@1": 0.472,
+            "cov@3": 0.694,
+            "cov@5": 0.762,
+            "mrr": 0.5996753968253967,
+            "any_hit": 0.836
+        },
+        "bm25": {
+            "n": 500,
+            "cov@1": 0.354,
+            "cov@3": 0.632,
+            "cov@5": 0.738,
+            "mrr": 0.512186507936508,
+            "any_hit": 0.836
+        },
+        "rrf": {
+            "n": 500,
+            "cov@1": 0.45,
+            "cov@3": 0.664,
+            "cov@5": 0.754,
+            "mrr": 0.5781563492063492,
+            "any_hit": 0.836
+        },
+        "random": {
+            "n": 500,
+            "cov@1": 0.30121111111111065,
+            "cov@3": 0.5730095238095252,
+            "cov@5": 0.6967619047619051,
+            "mrr": 0.4669249855127233,
+            "any_hit": 0.836
+        }
+    },
+    "paired_cov3": {
+        "n": 500,
+        "original_only": 45,
+        "rrf_only": 75,
+        "gain_pts": 6.0,
+        "ci95": [
+            1.6,
+            10.4
+        ],
+        "p_value": 0.007846593122439764
+    }
+}
